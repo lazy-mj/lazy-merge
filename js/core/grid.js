@@ -17,8 +17,8 @@
       const { r, c } = XLSX.utils.decode_cell(addr);
       (grid[r] || (grid[r] = []))[c] = { v: cell.v, t: cell.t, w: cell.w, z: cell.z };
     }
-    // 빈 줄도 배열로 (sparse 접근 편의)
-    for (let r = 0; r < grid.length; r++) if (!grid[r]) grid[r] = [];
+    // 빈 줄은 만들지 않는다(grid[r]가 undefined). 맨 아래 100만 번째 줄 근처에 값 하나만 있어도
+    // 빈 줄 100만 개를 만들면 메모리가 터지므로, 쓰는 쪽에서 (grid[r] || []) 로 읽는다
     return grid;
   }
 

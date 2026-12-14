@@ -49,7 +49,19 @@
       if (sub && top && sub !== top) labels.push({ col: c, label: `${T.shortLabel(top)} › ${sub}`, parent: top, sub });
       else if (sub || top) labels.push({ col: c, label: sub || top });
     }
-    return { rows: twoRow ? 2 : 1, labels };
+    return { rows: twoRow ? 2 : 1, labels: mainCluster(labels) };
+  }
+
+  // 헤더 칸 사이가 3칸 넘게 비면 다른 덩어리로 보고, 가장 큰 덩어리만 표로 친다
+  // (헤더 줄 저 오른쪽에 흘린 글자 하나 때문에 표 너비가 1만 칸이 되지 않게)
+  function mainCluster(labels) {
+    if (labels.length < 2) return labels;
+    const groups = [[labels[0]]];
+    for (let i = 1; i < labels.length; i++) {
+      if (labels[i].col - labels[i - 1].col > 4) groups.push([]);
+      groups[groups.length - 1].push(labels[i]);
+    }
+    return groups.reduce((a, b) => (b.length > a.length ? b : a));
   }
 
   // 템플릿의 헤더 줄: 위쪽 40줄 중 열 이름이 가장 많은 줄(3칸 이상)

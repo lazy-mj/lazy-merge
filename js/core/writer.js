@@ -193,8 +193,14 @@
     // 양식이 마련해 둔 데이터 영역 D..E:
     // 표 열에 값이 있는 마지막 줄까지 + 그 뒤로 서식이 같은 빈 줄(빈 칸 슬롯)이 이어지면 거기까지.
     // 서식이 다른 빈 줄(표와 안내문 사이 띄운 줄)은 영역 밖으로 보고 그대로 둔다.
+    // 위에서부터 이어지는 줄만 본다: 값 있는 줄 사이에 빈 줄이 10줄 넘게 끼면 거기서 표가 끝난 것
+    // (맨 아래 100만 번째 줄 근처에 흘린 값 하나 때문에 100만 줄을 새로 쓰지 않게)
     let E = D - 1;
-    for (const row of allRows) if (row.r >= D && row.r < footer && tableCells(row).some((c) => c.hasValue)) E = Math.max(E, row.r);
+    for (const row of allRows) {
+      if (row.r < D) continue;
+      if (row.r >= footer || row.r - Math.max(E, D - 1) > 11) break;
+      if (tableCells(row).some((c) => c.hasValue)) E = row.r;
+    }
     const refRow = byR.get(E >= D ? E : D);
     if (refRow && refRow.r < footer && tableCells(refRow).length) {
       const s0 = sig(refRow);

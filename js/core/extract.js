@@ -81,8 +81,15 @@
     const dataCols = tpl.cols.filter((c) => !c.seq);
     const extraFilled = new Map(); // 양식에 없는 열에 값이 있으면 빠진다는 경고
 
+    let gap = 0; // 연달아 나온 빈 줄 수
     for (let r = m.headerRow + m.headerRows; r < sh.grid.length; r++) {
-      const row = sh.grid[r] || [];
+      const row = sh.grid[r];
+      if (!row || !row.some((c) => T.cellText(c))) {
+        // 빈 줄이 30줄 넘게 이어지면 표는 끝났다고 본다 (멀리 떨어진 메모·흘린 값은 데이터가 아님)
+        if (++gap > 30 && res.rows.length) break;
+        continue;
+      }
+      gap = 0;
       if (L.isFooterRow(row)) { res.skipped.footer++; break; } // 표 아래 합계·안내문부터는 읽지 않음
       if (L.isSampleRow(row, srcSeq == null ? -1 : srcSeq)) { res.skipped.sample++; continue; }
       const cells = {};
