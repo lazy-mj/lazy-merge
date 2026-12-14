@@ -178,10 +178,13 @@
     $("#issueArea").innerHTML = issues.length
       ? `<h3 class="sec-title">확인해 보세요 <span class="cnt">${issues.length}</span></h3><p class="sec-desc">값은 바꾸지 않았어요. 필요하면 원본을 고쳐서 다시 넣거나, 받은 취합본에서 직접 고치세요.</p>` +
         keys
-          .map((k) => {
+          .map((k, n) => {
             const list = groups.get(k);
             const lv = list.some((i) => i.level === "error") ? "err" : list.some((i) => i.level === "warn") ? "warn" : "info";
-            return `<details class="iss iss-${lv}" ${lv === "info" ? "" : "open"}><summary><span class="iss-kind">${esc(KIND_LABEL[k] || (k === "error" ? "제외된 파일" : k))}</span><span class="cnt">${list.length}</span></summary><ul>${list
+            // 처음엔 전부 접어 둔다. 대신 첫 항목을 한 줄 미리 보여주고, 맨 위 줄은 "펼쳐 보기"를 살짝 흔들어 눈에 띄게
+            const first = list[0];
+            const peek = `${first.file ? `${first.file}${first.srcRow ? ` ${first.srcRow}행` : ""} · ` : ""}${first.msg}`;
+            return `<details class="iss iss-${lv}${n === 0 ? " iss-nudge" : ""}"><summary><span class="iss-cnt">${list.length}</span><span class="iss-head"><span class="iss-kind">${esc(KIND_LABEL[k] || (k === "error" ? "제외된 파일" : k))}</span><span class="iss-peek">${esc(peek)}${list.length > 1 ? ` 외 ${list.length - 1}건` : ""}</span></span><span class="iss-open">펼쳐 보기</span></summary><ul>${list
               .slice(0, 200)
               .map((i) => `<li>${i.file ? `<span class="iss-where">${esc(i.file)}${i.srcRow ? ` ${i.srcRow}행` : ""}</span>` : ""}${esc(i.msg)}</li>`)
               .join("")}${list.length > 200 ? `<li>… 외 ${list.length - 200}건</li>` : ""}</ul></details>`;
