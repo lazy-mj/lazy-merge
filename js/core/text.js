@@ -63,7 +63,19 @@
   }
 
   // 템플릿 헤더 한 칸과 제출 파일 헤더 한 칸이 얼마나 같은지 (0~1)
+  // 같은 이름 쌍이 수없이 반복되므로 결과를 기억해 둔다
+  const scoreMemo = new Map();
   function headerScore(tpl, src) {
+    const key = tpl + "\u0001" + src;
+    let s = scoreMemo.get(key);
+    if (s === undefined) {
+      if (scoreMemo.size > 200000) scoreMemo.clear();
+      s = headerScoreRaw(tpl, src);
+      scoreMemo.set(key, s);
+    }
+    return s;
+  }
+  function headerScoreRaw(tpl, src) {
     const tn = normHeader(tpl), sn = normHeader(src);
     if (!tn || !sn) return 0;
     if (tn === sn) return 1;

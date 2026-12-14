@@ -7,7 +7,6 @@
   "use strict";
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const first = (s) => String(s).split("\n")[0];
 
   const state = {
     files: [], // { id, name, data:ArrayBuffer, book, error }
@@ -30,7 +29,15 @@
   async function addFiles(list) {
     resetResult();
     const sorter = new Intl.Collator("ko", { numeric: true });
-    for (const file of Array.from(list)) {
+    const all = Array.from(list);
+    const runBtn = $("#runBtn");
+    runBtn.disabled = true;
+    let n = 0;
+    for (const file of all) {
+      // 진행 상황을 보여주고 화면이 멈추지 않게 파일 사이마다 한 번씩 숨을 돌린다
+      n++;
+      $("#runBtn .btn-label").textContent = `파일 읽는 중 ${n}/${all.length}`;
+      await new Promise((r) => setTimeout(r, 0));
       if (!/\.(xlsx|xlsm)$/i.test(file.name)) {
         AppCore.toast.show(`${file.name}: xlsx 파일만 넣을 수 있어요` + (/\.xls$/i.test(file.name) ? " (xls는 엑셀에서 xlsx로 다시 저장해 주세요)" : ""), "error");
         continue;
@@ -47,6 +54,8 @@
       }
     }
     state.files.sort((a, b) => sorter.compare(a.name, b.name));
+    $("#runBtn .btn-label").textContent = "틀 고르는 중…";
+    await new Promise((r) => setTimeout(r, 0));
     autoPickBase();
     renderFiles();
   }
@@ -65,7 +74,7 @@
     let preview = null;
     if (state.baseId != null) {
       try {
-        preview = MergeCore.run(goods, goods.findIndex((f) => f.id === state.baseId));
+        preview = MergeCore.run(goods, goods.findIndex((f) => f.id === state.baseId), { checks: false }); // 줄 수만 (검사는 취합할 때)
       } catch (e) { console.error(e); }
     }
     const byName = new Map((preview ? preview.results : []).map((r) => [r.fileName, r]));
@@ -106,15 +115,20 @@
   }
 
   // ---------- 결과 ----------
-  function runMerge() {
+  async function runMerge() {
     const goods = goodFiles();
+    $("#runBtn").disabled = true;
+    $("#runBtn .btn-label").textContent = "취합하는 중…";
+    await new Promise((r) => setTimeout(r, 30));
     try {
       state.result = MergeCore.run(goods, goods.findIndex((f) => f.id === state.baseId));
     } catch (e) {
       AppCore.error.show(e.message, "errorArea");
+      renderFiles();
       return;
     }
     renderResult();
+    renderFiles(); // 버튼 글자 되돌리기 (처음으로 돌아왔을 때 대비)
     $("#uploadCard").style.display = "none";
     $("#resultCard").style.display = "block";
     AppCore.stepper.set(2);
@@ -175,25 +189,30 @@
           .join("")
       : `<div class="all-good">확인할 것이 없어요.</div>`;
 
-    // 미리보기 표 (문제 있는 칸 표시)
+    // 미리보기 표 (문제 있는 칸 표시). 줄이 많으면 화면이 멈추지 않게 앞부분만 그린다
+    const LIMIT = 300;
+    const shown = R.rows.slice(0, LIMIT);
     const mark = new Map(); // "rowIndex:col" → 메시지
     const rowMark = new Map();
     for (const i of R.issues) {
       const idx = i.rowIndexes || (i.rowIndex >= 0 ? [i.rowIndex] : []);
       for (const ri of idx) {
+        if (ri >= LIMIT) continue;
         if (i.col != null) mark.set(`${ri}:${i.col}`, (mark.get(`${ri}:${i.col}`) ? mark.get(`${ri}:${i.col}`) + "\n" : "") + i.msg);
         else rowMark.set(ri, (rowMark.get(ri) ? rowMark.get(ri) + "\n" : "") + i.msg);
       }
     }
     const cols = R.tpl.cols;
-    $("#previewArea").innerHTML = `<h3 class="sec-title">미리보기</h3><div class="pv-wrap"><table class="pv-table"><thead><tr><th class="pv-src">가져온 곳</th>${cols
-      .map((c) => `<th>${esc(first(c.label))}</th>`)
-      .join("")}</tr></thead><tbody>${R.rows
+    const more = R.rows.length > LIMIT ? `<span class="sec-note">앞 ${LIMIT}줄만 보여요. 취합본에는 ${R.rows.length}줄 모두 들어가요.</span>` : "";
+    $("#previewArea").innerHTML = `<h3 class="sec-title">미리보기 ${more}</h3><div class="pv-wrap"><table class="pv-table"><thead><tr><th class="pv-src">가져온 곳</th>${cols
+      .map((c) => `<th>${esc(c.short)}</th>`)
+      .join("")}</tr></thead><tbody>${shown
       .map((row, ri) => {
         const rm = rowMark.get(ri);
         return `<tr${rm ? ` class="pv-flag" title="${esc(rm)}"` : ""}><td class="pv-src">${esc(row.file)}<small>${row.srcRow}행</small></td>${cols
           .map((c) => {
-            const v = c.seq ? ri + 1 : row.cells[c.col] ? row.cells[c.col].v : "";
+            const cell = row.cells[c.col];
+            const v = c.seq ? ri + 1 : cell ? (cell.text != null ? cell.text : cell.v) : "";
             const m = mark.get(`${ri}:${c.col}`);
             return `<td${m ? ` class="pv-mark" title="${esc(m)}"` : ""}>${esc(v)}</td>`;
           })
@@ -206,7 +225,10 @@
     const R = state.result;
     const base = goodFiles()[R.baseIndex];
     const btn = $("#downloadBtn");
+    const label = btn.innerHTML;
     btn.disabled = true;
+    btn.textContent = "취합본 만드는 중…";
+    await new Promise((r) => setTimeout(r, 30));
     try {
       const bytes = await MergeWriter.fillTemplate(base.data, R.sheetName, R.tpl, R.rows);
       const blob = new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
@@ -224,6 +246,7 @@
       console.error(e);
       AppCore.error.show("취합본을 만들지 못했어요: " + e.message, "errorArea");
     } finally {
+      btn.innerHTML = label;
       btn.disabled = false;
     }
   }

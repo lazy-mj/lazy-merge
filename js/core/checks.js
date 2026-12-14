@@ -55,8 +55,9 @@
 
   function run(rows, tpl, period) {
     const issues = [];
+    const idx = new Map(rows.map((r, i) => [r, i])); // indexOf 대신 (줄이 많을 때 느려지지 않게)
     const add = (level, kind, msg, row, col) =>
-      issues.push({ level, kind, msg, file: row && row.file, srcRow: row && row.srcRow, rowIndex: row ? rows.indexOf(row) : -1, col });
+      issues.push({ level, kind, msg, file: row && row.file, srcRow: row && row.srcRow, rowIndex: row ? idx.get(row) : -1, col });
     const dataCols = tpl.cols.filter((c) => !c.seq);
     const val = (row, c) => (row.cells[c] ? String(row.cells[c].text != null ? row.cells[c].text : row.cells[c].v) : "");
 
@@ -92,11 +93,12 @@
         if (m.size < 2) continue;
         const parts = [...m.entries()].sort((a, b) => b[1] - a[1]).map(([v, n]) => `"${v}" ${n}건`);
         const variants = [...m.keys()];
-        const affected = rows.filter((r) => variants.includes(val(r, dc.col)));
+        const vset = new Set(variants);
+        const affected = rows.filter((r) => vset.has(val(r, dc.col)));
         issues.push({
           level: "warn", kind: "variant", col: dc.col,
           msg: `${dc.short} 표기가 섞여 있어요: ${parts.join(", ")}`,
-          rowIndexes: affected.map((r) => rows.indexOf(r)), variants,
+          rowIndexes: affected.map((r) => idx.get(r)), variants,
         });
       }
     }
@@ -111,7 +113,7 @@
     for (const list of seen.values()) {
       if (list.length < 2) continue;
       const where = list.map((r) => `${r.file} ${r.srcRow}행`).join(", ");
-      issues.push({ level: "warn", kind: "duplicate", msg: `완전히 같은 줄이 ${list.length}개 있어요: ${where}`, rowIndexes: list.map((r) => rows.indexOf(r)) });
+      issues.push({ level: "warn", kind: "duplicate", msg: `완전히 같은 줄이 ${list.length}개 있어요: ${where}`, rowIndexes: list.map((r) => idx.get(r)) });
     }
 
     // 4) 빈 칸 (다른 줄은 80% 이상 채운 열인데 비어 있음)

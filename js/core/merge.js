@@ -23,10 +23,23 @@
   function pickBase(files) {
     const cands = files.map((f, i) => ({ i, base: analyzeAsBase(f.book) })).filter((c) => c.base);
     if (!cands.length) return -1;
+    // 헤더가 똑같은 파일끼리는 점수도 같으니 묶음마다 한 번만 견준다 (파일이 많을 때 느려지지 않게)
+    const sigOf = (c) => c.base.tpl.cols.map((x) => x.label).join("\u0001");
+    const groupScore = new Map();
+    // 견줄 상대는 파일이 많으면 고르게 8개만
+    const step = Math.max(1, Math.ceil(files.length / 8));
+    const sample = files.filter((_, i) => i % step === 0);
     let best = null;
     for (const c of cands) {
+      const sig = sigOf(c);
+      if (groupScore.has(sig)) {
+        const own = X.extractFile(files[c.i].name, { sheets: [c.base.sheet] }, c.base.tpl);
+        const key = { score: groupScore.get(sig), rows: own.rows.length, i: c.i };
+        if (Math.abs(key.score - best.score) < 1e-9 && key.rows < best.rows) best = key;
+        continue;
+      }
       let score = 0;
-      for (const other of files) {
+      for (const other of sample) {
         if (other === files[c.i]) continue;
         let m = null;
         for (const sh of other.book.sheets) {
@@ -37,6 +50,7 @@
         // 겹치는 열은 +, 다른 파일에만 있는 열·이 파일에만 있는 열은 -
         score += Object.keys(m.map).length - 0.5 * m.extra.length - 0.5 * m.missing.length;
       }
+      groupScore.set(sig, score);
       // 데이터가 적을수록(빈 양식) 조금 우선
       const own = X.extractFile(files[c.i].name, { sheets: [c.base.sheet] }, c.base.tpl);
       const key = { score, rows: own.rows.length, i: c.i };
@@ -46,7 +60,8 @@
   }
 
   // files: [{ name, book }], baseIndex → { base, tpl, period, results, rows, issues }
-  function run(files, baseIndex) {
+  // opts.checks === false 면 확인 검사는 건너뛴다 (파일 목록의 줄 수 미리보기용)
+  function run(files, baseIndex, opts) {
     const baseFile = files[baseIndex];
     const base = analyzeAsBase(baseFile.book);
     if (!base) throw new Error(`"${baseFile.name}"에서 헤더 줄을 찾지 못해 틀로 쓸 수 없어요.`);
@@ -54,7 +69,7 @@
     const period = C.findPeriod(base.sheet.grid, tpl.headerRow);
     const results = files.map((f) => X.extractFile(f.name, f === baseFile ? { sheets: [base.sheet] } : f.book, tpl));
     const rows = [].concat(...results.map((r) => r.rows));
-    const issues = [].concat(...results.map((r) => r.issues), C.run(rows, tpl, period));
+    const issues = [].concat(...results.map((r) => r.issues), opts && opts.checks === false ? [] : C.run(rows, tpl, period));
     return { baseIndex, sheetName: base.sheet.name, tpl, period, results, rows, issues };
   }
 

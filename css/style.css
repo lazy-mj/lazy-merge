@@ -25,6 +25,7 @@
 /* 결과 */
 .card-head .desc b{color:var(--ink);}
 .sec-title{font-size:15px; font-weight:800; margin:24px 0 6px; display:flex; align-items:center; gap:8px;}
+.sec-note{font-size:12px; font-weight:500; color:var(--ink-soft);}
 .sec-desc{font-size:12.5px; color:var(--ink-soft); margin:0 0 10px;}
 .cnt{display:inline-block; min-width:22px; padding:1px 7px; border-radius:999px; background:#F1F4F8; color:var(--ink-soft); font-size:12px; font-weight:700; text-align:center;}
 .sum-table, .pv-table{width:100%; border-collapse:collapse; font-size:13px;}
