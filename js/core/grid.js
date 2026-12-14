@@ -29,6 +29,7 @@
       cellNF: true,
       cellText: true,
       cellDates: false,
+      cellStyles: true, // 줄 높이(!rows)를 읽으려고
     });
     const hidden = new Set(
       ((wb.Workbook && wb.Workbook.Sheets) || []).filter((s) => s.Hidden).map((s) => s.name)
@@ -40,6 +41,8 @@
         missing: !wb.Sheets[name],
         grid: sheetToGrid(wb.Sheets[name]),
         merges: (wb.Sheets[name] && wb.Sheets[name]["!merges"]) || [],
+        // 줄 높이(pt). 원본에서 높이를 따로 정한 줄만 값이 있다
+        heights: ((wb.Sheets[name] && wb.Sheets[name]["!rows"]) || []).map((x) => (x && x.hpt ? x.hpt : null)),
       })),
     };
   }

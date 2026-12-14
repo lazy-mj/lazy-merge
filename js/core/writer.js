@@ -260,6 +260,12 @@
       cells.sort((a, b) => a.c - b.c);
       let open = model ? model.open.replace(/\/>$/, ">") : `<${P}row>`;
       open = dropAttr(setAttr(open, "r", rn), "spans");
+      if (i < N) {
+        // 줄 높이: 제출 파일에서 그 줄에 정해 둔 높이를 그대로. 없으면 고정하지 않아 엑셀이 내용에 맞춘다
+        // (틀 첫 줄 높이 하나로 모든 줄을 고정하면 긴 내용은 잘리고 짧은 줄은 휑해진다)
+        open = dropAttr(dropAttr(open, "ht"), "customHeight");
+        if (rows[i].height) open = setAttr(setAttr(open, "ht", rows[i].height), "customHeight", "1");
+      }
       out.push(`${open}${cells.map((x) => x.xml).join("")}</${P}row>`);
     }
 

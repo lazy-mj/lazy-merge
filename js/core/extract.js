@@ -105,7 +105,7 @@
       for (const ex of m.extra) {
         if (T.cellText(row[ex.col])) extraFilled.set(ex.label, (extraFilled.get(ex.label) || 0) + 1);
       }
-      res.rows.push({ file: fileName, srcRow: r + 1, cells });
+      res.rows.push({ file: fileName, srcRow: r + 1, cells, height: (sh.heights && sh.heights[r]) || null });
     }
 
     for (const [label, n] of extraFilled) {
