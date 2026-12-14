@@ -1,0 +1,339 @@
+// ============================================================
+// writer.js
+// 양식 파일(xlsx)을 그대로 열어서 데이터 칸의 값만 바꿔 넣는다.
+// 엑셀 파일은 XML 묶음(zip)이라, 시트 XML에서 데이터 줄만 다시 쓰고
+// 나머지(서식·열 너비·인쇄 설정·병합·안내문)는 손대지 않는다.
+// 양식의 빈 줄보다 데이터가 많으면 줄을 늘리고, 그 아래 줄·병합·수식·
+// 인쇄 영역 같은 참조를 같은 만큼 내린다.
+// ============================================================
+(function (g) {
+  "use strict";
+
+  // ---------- 주소 ----------
+  function colToIdx(letters) {
+    let n = 0;
+    for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64);
+    return n - 1;
+  }
+  function idxToCol(i) {
+    let s = "";
+    for (i++; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + ((i - 1) % 26)) + s;
+    return s;
+  }
+  function parseAddr(a) {
+    const m = /^\$?([A-Z]{1,3})\$?(\d+)$/.exec(a);
+    return m ? { c: colToIdx(m[1]), r: +m[2] } : null;
+  }
+
+  // ---------- XML ----------
+  const xmlEsc = (s) =>
+    String(s)
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const xmlUnesc = (s) =>
+    String(s).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+  const attr = (tag, name) => {
+    const m = new RegExp(`\\s${name}="([^"]*)"`).exec(tag);
+    return m ? m[1] : null;
+  };
+  const setAttr = (tag, name, value) =>
+    new RegExp(`\\s${name}="[^"]*"`).test(tag)
+      ? tag.replace(new RegExp(`(\\s${name}=")[^"]*(")`), `$1${value}$2`)
+      : tag.replace(/^<([\w:]+)/, `<$1 ${name}="${value}"`);
+  const dropAttr = (tag, name) => tag.replace(new RegExp(`\\s${name}="[^"]*"`), "");
+
+  // ---------- 참조 밀기 ----------
+  // D: 데이터 첫 줄, E: 원래 데이터 영역의 마지막 줄(1부터), delta: 늘어난 줄 수, newEnd: 새 데이터 마지막 줄
+  //  - E보다 아래 줄은 delta만큼 내린다
+  //  - 데이터 영역을 위아래로 덮는 범위(드롭다운 C9:C16, 합계 SUM(B6:B10), 필터)는 끝을 newEnd까지 넓힌다
+  //    (한 줄짜리 범위, 예: 줄마다 걸린 병합 L9:M9 는 넓히지 않음)
+  function makeShifter(D, E, delta, newEnd) {
+    const row = (r) => (r > E ? r + delta : r);
+    const parse = (ref) => /^(\$?[A-Z]{1,3}\$?)(\d+)$/.exec(ref);
+    const one = (ref) => {
+      const m = parse(ref);
+      return m ? m[1] + row(+m[2]) : ref;
+    };
+    function pair(a, b) {
+      const ma = parse(a), mb = parse(b);
+      if (!ma || !mb) return `${a}:${b}`;
+      const s = +ma[2], e = +mb[2];
+      let e2 = row(e);
+      if (e > s && s <= D && e >= D - 1) e2 = Math.max(e2, newEnd);
+      return `${ma[1]}${row(s)}:${mb[1]}${e2}`;
+    }
+    function range(ref) {
+      return ref
+        .split(/\s+/)
+        .map((part) => {
+          const [a, b] = part.split(":");
+          return b == null ? one(a) : pair(a, b);
+        })
+        .join(" ");
+    }
+    // 수식 안의 A1 참조 (다른 시트 참조 X!A1, 함수 이름 LOG10( , 따옴표 안 글자는 그대로)
+    const REF = /(^|[^A-Za-z0-9_!$.'\]])(\$?[A-Z]{1,3}\$?\d+)(?::(\$?[A-Z]{1,3}\$?\d+))?(?![\w(!])/g;
+    function formula(f) {
+      return f
+        .split('"')
+        .map((seg, i) => (i % 2 ? seg : seg.replace(REF, (m, pre, a, b) => pre + (b ? pair(a, b) : one(a)))))
+        .join('"');
+    }
+    return { row, range, formula };
+  }
+
+  // ---------- 날짜 서식 ----------
+  // styles.xml의 cellXfs 순서대로 "날짜 서식인가"
+  const BUILTIN_DATE = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
+  function dateStyles(stylesXml) {
+    // 한컴 파일은 항목마다 한컴용(mc:Choice)과 표준(mc:Fallback) 두 벌이 있다. 엑셀은 표준 쪽을 쓴다
+    stylesXml = stylesXml.replace(/<mc:AlternateContent\b[^>]*>[\s\S]*?<\/mc:AlternateContent>/g, (m) => {
+      const fb = /<mc:Fallback\b[^>]*>([\s\S]*?)<\/mc:Fallback>/.exec(m);
+      return fb ? fb[1] : "";
+    });
+    const custom = {};
+    for (const m of stylesXml.matchAll(/<(?:\w+:)?numFmt\b[^>]*>/g)) {
+      const id = attr(m[0], "numFmtId"), code = xmlUnesc(attr(m[0], "formatCode") || "");
+      let isDate = false;
+      try { isDate = typeof XLSX !== "undefined" && XLSX.SSF.is_date(code); } catch (e) { isDate = /[ymd]/i.test(code.replace(/"[^"]*"|\[[^\]]*\]/g, "")); }
+      custom[id] = isDate;
+    }
+    const cellXfs = /<(\w+:)?cellXfs\b[^>]*>([\s\S]*?)<\/(\w+:)?cellXfs>/.exec(stylesXml);
+    if (!cellXfs) return [];
+    return (cellXfs[2].match(/<(?:\w+:)?xf\b[^>]*>/g) || []).map((xf) => {
+      const id = +(attr(xf, "numFmtId") || 0);
+      return BUILTIN_DATE.has(id) || !!custom[id];
+    });
+  }
+
+  // ---------- 시트 XML 다루기 ----------
+  function splitRows(sheetData, P) {
+    const re = new RegExp(`<${P}row\\b[^>]*?(?:\\/>|>[\\s\\S]*?<\\/${P}row>)`, "g");
+    const rows = [];
+    let m;
+    while ((m = re.exec(sheetData))) {
+      const xml = m[0];
+      const open = /^<[^>]*>/.exec(xml)[0];
+      rows.push({ r: +attr(open, "r"), xml, open });
+    }
+    return rows;
+  }
+  function splitCells(rowXml, P) {
+    const re = new RegExp(`<${P}c\\b[^>]*?(?:\\/>|>[\\s\\S]*?<\\/${P}c>)`, "g");
+    const cells = [];
+    let m;
+    while ((m = re.exec(rowXml))) {
+      const open = /^<[^>]*>/.exec(m[0])[0];
+      const a = parseAddr(attr(open, "r") || "");
+      cells.push({ xml: m[0], c: a ? a.c : -1, s: attr(open, "s"), hasValue: /<(\w+:)?(v|is)\b/.test(m[0]) });
+    }
+    return cells;
+  }
+
+  function cellXml(P, ref, s, value) {
+    const sAttr = s != null ? ` s="${s}"` : "";
+    if (!value || value.v == null || value.v === "") return s != null ? `<${P}c r="${ref}"${sAttr}/>` : "";
+    if (value.t === "n" && Number.isFinite(+value.v)) return `<${P}c r="${ref}"${sAttr}><${P}v>${+value.v}</${P}v></${P}c>`;
+    const text = xmlEsc(String(value.v).replace(/\r\n?/g, "\n"));
+    return `<${P}c r="${ref}"${sAttr} t="inlineStr"><${P}is><${P}t xml:space="preserve">${text}</${P}t></${P}is></${P}c>`;
+  }
+
+  // 수식이 있는 셀의 <f> 안만 밀기
+  const shiftFormulasIn = (xml, P, sh) =>
+    xml
+      .replace(new RegExp(`(<${P}f\\b[^>]*>)([\\s\\S]*?)(<\\/${P}f>)`, "g"), (m, a, f, b) => a + xmlEsc(sh.formula(xmlUnesc(f))) + b)
+      .replace(new RegExp(`(<${P}f\\b[^>]*\\sref=")([^"]+)(")`, "g"), (m, a, ref, b) => a + sh.range(ref) + b);
+
+  // 줄 하나를 통째로 아래로 옮기기 (줄 번호, 셀 주소, 수식)
+  function moveRow(row, newR, P, sh) {
+    let xml = row.xml.replace(/^<[^>]*>/, (open) => setAttr(open, "r", newR));
+    xml = xml.replace(new RegExp(`(<${P}c\\b[^>]*?\\sr=")([A-Z]{1,3})(\\d+)(")`, "g"), (m, a, col, r, b) => a + col + newR + b);
+    return sh ? shiftFormulasIn(xml, P, sh) : xml;
+  }
+
+  // ---------- 본체 ----------
+  // templateData: ArrayBuffer, layout: analyzeTemplate 결과(0부터 센 번호), sheetName,
+  // rows: [{ cells: { [tplCol]: {v,t} } }]
+  async function fillTemplate(templateData, sheetName, layout, rows) {
+    const zip = await JSZip.loadAsync(templateData);
+    const wbXml = await zip.file("xl/workbook.xml").async("string");
+    const relsXml = await zip.file("xl/_rels/workbook.xml.rels").async("string");
+
+    // 시트 이름 → 파일 경로
+    let rid = null, sheetIndex = -1;
+    const sheetTags = wbXml.match(/<(\w+:)?sheet\b[^>]*\/?>/g) || [];
+    sheetTags.forEach((t, i) => {
+      if (xmlUnesc(attr(t, "name") || "") === sheetName) { rid = attr(t, "r:id"); sheetIndex = i; }
+    });
+    if (!rid) throw new Error(`양식에서 시트 "${sheetName}"를 찾지 못했어요.`);
+    const relTag = (relsXml.match(/<(\w+:)?Relationship\b[^>]*>/g) || []).find((t) => attr(t, "Id") === rid);
+    let target = attr(relTag, "Target");
+    target = target.startsWith("/") ? target.slice(1) : "xl/" + target.replace(/^\.\//, "");
+    let xml = await zip.file(target).async("string");
+
+    const P = (/<(\w+:)?sheetData\b/.exec(xml)[1] || "");
+    const sdOpen = new RegExp(`<${P}sheetData\\b[^>]*?(\\/>|>)`).exec(xml);
+    const sdStart = sdOpen.index + sdOpen[0].length;
+    const sdEnd = sdOpen[1] === "/>" ? sdStart : xml.indexOf(`</${P}sheetData>`, sdStart);
+    const head = sdOpen[1] === "/>" ? xml.slice(0, sdOpen.index) + `<${P}sheetData>` : xml.slice(0, sdStart);
+    const tail = sdOpen[1] === "/>" ? `</${P}sheetData>` + xml.slice(sdStart) : xml.slice(sdEnd);
+    const allRows = splitRows(xml.slice(sdStart, sdEnd), P);
+    const byR = new Map(allRows.map((r) => [r.r, r]));
+
+    const first = layout.firstCol, last = layout.lastCol, seqCol = layout.seqCol;
+    const D = layout.dataStart + 1; // 데이터 첫 줄 (1부터)
+    const footer = layout.footerRow >= 0 ? layout.footerRow + 1 : Infinity;
+    const stylesFile = zip.file("xl/styles.xml");
+    const stylesXml = stylesFile ? await stylesFile.async("string") : "";
+    const isDateStyle = dateStyles(stylesXml);
+
+    const tableCells = (row) => splitCells(row.xml, P).filter((c) => c.c >= first && c.c <= last);
+    const sig = (row) => tableCells(row).map((c) => c.c + ":" + c.s).join(",");
+
+    // 양식이 마련해 둔 데이터 영역 D..E:
+    // 표 열에 값이 있는 마지막 줄까지 + 그 뒤로 서식이 같은 빈 줄(빈 칸 슬롯)이 이어지면 거기까지.
+    // 서식이 다른 빈 줄(표와 안내문 사이 띄운 줄)은 영역 밖으로 보고 그대로 둔다.
+    let E = D - 1;
+    for (const row of allRows) if (row.r >= D && row.r < footer && tableCells(row).some((c) => c.hasValue)) E = Math.max(E, row.r);
+    const refRow = byR.get(E >= D ? E : D);
+    if (refRow && refRow.r < footer && tableCells(refRow).length) {
+      const s0 = sig(refRow);
+      for (let r = E >= D ? E + 1 : D; r < footer && byR.get(r) && sig(byR.get(r)) === s0; r++) E = r;
+    }
+    const slots = E - D + 1;
+    const N = rows.length;
+    const total = Math.max(N, slots);
+    const delta = Math.max(0, N - slots);
+    const newEnd = D + total - 1;
+    const sh = makeShifter(D, E, delta, newEnd);
+
+    // 서식 본보기 줄: 데이터 첫 줄 → 없으면 마지막 샘플 줄. 모든 데이터 줄을 이 서식으로 맞춘다
+    // (부서마다 복사해 붙인 서식이 섞이지 않게)
+    const lastSample = layout.sampleRows.length ? byR.get(layout.sampleRows[layout.sampleRows.length - 1] + 1) : null;
+    const baseRow = byR.get(D) && tableCells(byR.get(D)).length ? byR.get(D) : lastSample;
+    const styleOf = (row) => {
+      const m = {};
+      if (row) for (const c of splitCells(row.xml, P)) if (c.s != null) m[c.c] = c.s;
+      return m;
+    };
+    // 열마다: 데이터 첫 줄 → 데이터 영역의 다른 줄 → 샘플 줄 순으로 서식이 있는 것을 쓴다
+    // (빈 칸 줄에 순번 칸만 있고 나머지 칸이 비어 있는 양식 대비)
+    const baseStyle = {};
+    const fillFrom = (row) => { const m = styleOf(row); for (const c in m) if (baseStyle[c] == null) baseStyle[c] = m[c]; };
+    fillFrom(baseRow);
+    for (let r = D; r <= E; r++) fillFrom(byR.get(r));
+    fillFrom(lastSample);
+
+    const out = [];
+    // 1) 데이터 위쪽 줄: 수식만 밀기
+    for (const row of allRows) if (row.r < D) out.push(shiftFormulasIn(row.xml, P, sh));
+
+    // 2) 데이터 줄 다시 쓰기
+    for (let i = 0; i < total; i++) {
+      const rn = D + i;
+      const orig = rn <= E ? byR.get(rn) : null;
+      const model = baseRow || orig;
+      const st = { ...styleOf(orig), ...baseStyle };
+      const keep = orig ? splitCells(orig.xml, P).filter((c) => c.c < first || c.c > last) : [];
+      const origSeqHasValue = orig ? splitCells(orig.xml, P).some((c) => c.c === seqCol && c.hasValue) : false;
+      const cells = [];
+      for (let c = first; c <= last; c++) {
+        const ref = idxToCol(c) + rn;
+        let value = null;
+        if (c === seqCol) {
+          if (i < N || origSeqHasValue) value = { v: i + 1, t: "n" };
+        } else if (i < N) {
+          value = rows[i].cells[c] || null;
+          // 날짜: 양식 칸이 날짜 서식이면 숫자 그대로, 아니면 "2025.11.27" 글자로
+          if (value && value.date && !isDateStyle[+st[c]]) value = { v: value.text, t: "s" };
+        }
+        const x = cellXml(P, ref, st[c], value);
+        if (x) cells.push({ c, xml: x });
+      }
+      for (const k of keep) cells.push({ c: k.c, xml: k.xml.replace(/(\sr=")([A-Z]{1,3})\d+(")/, `$1$2${rn}$3`) });
+      cells.sort((a, b) => a.c - b.c);
+      let open = model ? model.open.replace(/\/>$/, ">") : `<${P}row>`;
+      open = dropAttr(setAttr(open, "r", rn), "spans");
+      out.push(`${open}${cells.map((x) => x.xml).join("")}</${P}row>`);
+    }
+
+    // 3) 아래쪽 줄: 통째로 내리기
+    for (const row of allRows) if (row.r > E) out.push(moveRow(row, row.r + delta, P, sh));
+
+    // 4) 시트 나머지
+    const inData = (ref) => {
+      const m = /^[A-Z]{1,3}(\d+)/.exec(ref);
+      return m && +m[1] >= D && +m[1] <= E;
+    };
+    let before = head, rest = tail;
+    // 다시 쓴 데이터 줄에 걸려 있던 옛 하이퍼링크(예전 사람 메일 주소 등)는 지운다
+    rest = rest.replace(new RegExp(`<${P}hyperlink\\b[^>]*?(?:\\/>|>[\\s\\S]*?<\\/${P}hyperlink>)`, "g"), (m) => (inData(attr(m, "ref") || "") ? "" : m));
+    rest = rest.replace(new RegExp(`<${P}hyperlinks>\\s*<\\/${P}hyperlinks>`), "");
+    // 병합·드롭다운·조건부 서식·필터 범위와 그 안의 수식
+    const fix = (s) =>
+      s.replace(/(\s(?:ref|sqref)=")([^"]+)(")/g, (m, a, ref, b) => a + sh.range(ref) + b)
+        .replace(/(<(?:\w+:)?sqref>)([^<]+)(<\/(?:\w+:)?sqref>)/g, (m, a, ref, b) => a + sh.range(ref) + b)
+        .replace(/(<(?:\w+:)?(?:formula\d?|f)>)([\s\S]*?)(<\/(?:\w+:)?(?:formula\d?|f)>)/g, (m, a, f, b) => a + xmlEsc(sh.formula(xmlUnesc(f))) + b);
+    before = fix(before);
+    rest = fix(rest);
+    // 데이터 첫 줄 안의 병합(예: 한 줄에서 L:M 병합)은 늘어난 줄에도 똑같이
+    if (delta) {
+      const mergeRe = new RegExp(`<${P}mergeCell\\b[^>]*\\sref="([A-Z]+)${D}:([A-Z]+)${D}"[^>]*\\/>`, "g");
+      const rowMerges = [...tail.matchAll(mergeRe)].map((m) => [m[1], m[2]]);
+      if (rowMerges.length) {
+        const add = [];
+        for (let rn = E + 1; rn <= E + delta; rn++) for (const [a, b] of rowMerges) add.push(`<${P}mergeCell ref="${a}${rn}:${b}${rn}"/>`);
+        rest = rest.replace(new RegExp(`(<${P}mergeCells\\b[^>]*?)\\scount="(\\d+)"([^>]*>)`), (m, a, n, b) => `${a} count="${+n + add.length}"${b}`);
+        rest = rest.replace(`</${P}mergeCells>`, add.join("") + `</${P}mergeCells>`);
+      }
+    }
+    xml = before + out.join("") + rest;
+    zip.file(target, xml);
+
+    // 5) 통합문서 수준: 인쇄 영역·필터 같은 이름 정의, 표(table)·메모 위치
+    const sheetNameEsc = xmlEsc(sheetName);
+    let newWb = wbXml.replace(/(<(\w+:)?definedName\b([^>]*)>)([\s\S]*?)(<\/(\w+:)?definedName>)/g, (m, open, p, attrs, body, close) => {
+      const local = attr(open, "localSheetId");
+      const mine = local != null ? +local === sheetIndex : body.includes(sheetNameEsc + "!") || body.includes(`'${sheetNameEsc}'!`);
+      if (!mine) return m;
+      const fixed = xmlUnesc(body).replace(/((?:'[^']+'|[^\s!,()=]+)!)((?:\$?[A-Z]{1,3}\$?\d+)(?::\$?[A-Z]{1,3}\$?\d+)?)/g, (mm, sn, ref) => sn + sh.range(ref));
+      return open + xmlEsc(fixed) + close;
+    });
+    if (delta) newWb = newWb.replace(/<(\w+:)?calcPr\b([^>]*)\/>/, (m, p, a) => `<${p || ""}calcPr${dropAttr(a, "fullCalcOnLoad")} fullCalcOnLoad="1"/>`);
+    zip.file("xl/workbook.xml", newWb);
+    const sheetRelsPath = target.replace(/([^/]+)$/, "_rels/$1.rels");
+    const sheetRels = zip.file(sheetRelsPath) ? await zip.file(sheetRelsPath).async("string") : "";
+    for (const t of sheetRels.match(/<(?:\w+:)?Relationship\b[^>]*>/g) || []) {
+      const type = attr(t, "Type") || "", tgt = attr(t, "Target") || "";
+      if (attr(t, "TargetMode") === "External") continue;
+      const tp = tgt.startsWith("/") ? tgt.slice(1) : "xl/" + tgt.replace(/^(\.\.\/)+/, "");
+      const f = zip.file(tp);
+      if (!f) continue;
+      if (/\/table$/.test(type) || /\/comments$/.test(type)) {
+        const tx = await f.async("string");
+        zip.file(tp, tx.replace(/(\sref=")([^"]+)(")/g, (m, a, ref, b) => a + sh.range(ref) + b));
+      } else if (/\/vmlDrawing$/.test(type) && delta) {
+        // 메모 상자 위치(0부터 센 줄 번호)
+        const tx = await f.async("string");
+        zip.file(tp, tx.replace(/(<x:Row>)(\d+)(<\/x:Row>)/g, (m, a, n, b) => a + (sh.row(+n + 1) - 1) + b));
+      }
+    }
+    // 수식 위치가 바뀌었을 수 있으니 계산 체인은 지우고 엑셀이 다시 만들게 한다
+    if (zip.file("xl/calcChain.xml")) {
+      zip.remove("xl/calcChain.xml");
+      zip.file("xl/_rels/workbook.xml.rels", relsXml.replace(/<(\w+:)?Relationship\b[^>]*calcChain[^>]*\/>/g, ""));
+      const ct = await zip.file("[Content_Types].xml").async("string");
+      zip.file("[Content_Types].xml", ct.replace(/<(\w+:)?Override\b[^>]*calcChain[^>]*\/>/g, ""));
+    }
+
+    // 6) 두레이(한컴) 공용편집 파일의 빈 글꼴 이름 → 엑셀이 서식을 버리지 않게
+    if (stylesFile) {
+      const fixed = stylesXml.replace(/<((?:\w+:)?)name val=""\s*\/>/g, '<$1name val="맑은 고딕"/>');
+      if (fixed !== stylesXml) zip.file("xl/styles.xml", fixed);
+    }
+
+    return zip.generateAsync({ type: "uint8array", compression: "DEFLATE", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  }
+
+  g.MergeWriter = { fillTemplate, makeShifter, idxToCol, colToIdx };
+})(typeof window !== "undefined" ? window : globalThis);

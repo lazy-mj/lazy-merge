@@ -1,0 +1,59 @@
+/* lazy-merge 전용 스타일 (공통은 /lazy-office/shared/style.css) */
+.dropzone{display:flex; flex-direction:column; align-items:center; gap:6px; text-align:center; padding:30px 20px; border:2px dashed var(--border); border-radius:14px; background:#FAFBFD; cursor:pointer; transition:border-color .15s, background .15s;}
+.dropzone .dz-label{font-weight:700; color:var(--ink);}
+.dropzone .dz-hint{font-size:12.5px; color:var(--ink-soft);}
+.dropzone input[type=file]{display:none;}
+
+/* 파일 목록 */
+.file-list{margin-top:16px; display:flex; flex-direction:column; gap:6px;}
+.fl-head{display:flex; justify-content:space-between; align-items:center; font-size:13px; font-weight:700; color:var(--ink); padding:0 4px 4px;}
+.fl-hint{font-weight:500; color:var(--ink-soft); font-size:12px;}
+.fl-row{display:grid; grid-template-columns:62px 1fr auto 30px; align-items:center; gap:10px; padding:8px 10px; border:1px solid var(--border); border-radius:10px; background:#fff; font-size:13.5px;}
+.fl-row.is-base{border-color:var(--primary); background:var(--secondary);}
+.fl-base{display:inline-flex; align-items:center; gap:4px; font-size:12px; color:var(--ink-soft); cursor:pointer; white-space:nowrap;}
+.fl-row.is-base .fl-base{color:var(--primary); font-weight:800;}
+.fl-name{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.fl-status{display:inline-flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;}
+.st{font-size:12px; padding:2px 8px; border-radius:999px; background:#F1F4F8; color:var(--ink-soft); white-space:nowrap;}
+.st-ok{background:var(--teal-bg); color:var(--teal); font-weight:700;}
+.st-warn{background:#FFF4E0; color:#B26A00; font-weight:700;}
+.st-err{background:var(--danger-bg); color:var(--danger); font-weight:700;}
+.fl-remove{border:none; background:none; color:var(--ink-soft); cursor:pointer; font-size:14px; border-radius:6px; width:28px; height:28px;}
+.fl-remove:hover{background:var(--bg); color:var(--danger);}
+.btn-row{display:flex; gap:10px; margin-top:18px; flex-wrap:wrap; justify-content:flex-end;}
+
+/* 결과 */
+.card-head .desc b{color:var(--ink);}
+.sec-title{font-size:15px; font-weight:800; margin:24px 0 6px; display:flex; align-items:center; gap:8px;}
+.sec-desc{font-size:12.5px; color:var(--ink-soft); margin:0 0 10px;}
+.cnt{display:inline-block; min-width:22px; padding:1px 7px; border-radius:999px; background:#F1F4F8; color:var(--ink-soft); font-size:12px; font-weight:700; text-align:center;}
+.sum-table, .pv-table{width:100%; border-collapse:collapse; font-size:13px;}
+.sum-table th, .sum-table td{border-bottom:1px solid var(--border); padding:7px 10px; text-align:left;}
+.sum-table th{background:#F7F9FC; font-weight:700; color:var(--ink-soft); font-size:12.5px;}
+.sum-table .num{text-align:right; font-variant-numeric:tabular-nums;}
+.sum-table .row-err td{color:var(--danger);}
+
+.iss{border:1px solid var(--border); border-radius:10px; margin-bottom:8px; background:#fff;}
+.iss summary{cursor:pointer; padding:10px 12px; display:flex; align-items:center; gap:8px; font-weight:700; font-size:13.5px; list-style:none;}
+.iss summary::-webkit-details-marker{display:none;}
+.iss summary::before{content:'▸'; color:var(--ink-soft); transition:transform .15s;}
+.iss[open] summary::before{transform:rotate(90deg);}
+.iss-warn{border-left:4px solid #F59E0B;}
+.iss-err{border-left:4px solid var(--danger);}
+.iss-info{border-left:4px solid #9AA6B2;}
+.iss ul{margin:0; padding:0 14px 12px 34px; font-size:13px; color:var(--ink); line-height:1.65;}
+.iss-where{display:inline-block; margin-right:8px; padding:0 6px; border-radius:6px; background:#F1F4F8; color:var(--ink-soft); font-size:12px;}
+.all-good{margin-top:18px; padding:12px 14px; border-radius:10px; background:var(--success-bg); color:var(--success); font-weight:700; font-size:13.5px;}
+
+.pv-wrap{max-height:520px; overflow:auto; border:1px solid var(--border); border-radius:10px;}
+.pv-table th, .pv-table td{border-bottom:1px solid #EEF1F5; border-right:1px solid #EEF1F5; padding:6px 8px; vertical-align:top; white-space:pre-wrap; max-width:260px; min-width:60px;}
+.pv-table thead th{position:sticky; top:0; background:#F7F9FC; font-size:12px; color:var(--ink-soft); z-index:1; text-align:left;}
+.pv-src{font-size:11.5px; color:var(--ink-soft); min-width:120px !important; background:#FAFBFD;}
+.pv-src small{display:block; opacity:.8;}
+.pv-mark{background:#FFF4E0; box-shadow:inset 0 0 0 1.5px #F59E0B; cursor:help;}
+.pv-flag td{background:#FFF9EC;}
+
+@media (max-width:640px){
+  .fl-row{grid-template-columns:52px 1fr 28px;}
+  .fl-status{grid-column:2 / 3;}
+}

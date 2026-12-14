@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://api.fontshare.com; font-src 'self' https://cdn.fontshare.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';">
+<title>엑셀 취합 도구</title>
+<link rel="icon" type="image/svg+xml" href="/lazy-office/shared/favicon.svg">
+<!-- 공통 디자인 시스템(lazy-office). 아래 css/style.css가 뒤에 로드되므로 겹치는 규칙은 항상 css/style.css가 이깁니다 -->
+<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=clash-display@400,600,700&display=swap">
+<link rel="stylesheet" href="/lazy-office/shared/style.css">
+<link rel="stylesheet" href="css/style.css?v=1">
+</head>
+<body class="tool-page">
+<div class="site-header-placeholder"></div>
+
+<section class="tool-hero">
+  <div class="tool-hero-inner">
+    <img class="tool-hero-icon" src="assets/icon-merge.svg" alt="엑셀 취합 도구 아이콘">
+    <h1>엑셀 취합 도구</h1>
+    <p class="tool-tagline">같은 양식으로 받은 엑셀 여러 개를, 양식 그대로 한 파일에.</p>
+    <span class="lock-note"><svg class="icon-svg" width="14" height="14" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> 데이터 서버 미전송</span>
+  </div>
+</section>
+
+<div class="shell">
+
+  <ol class="stepper" id="stepper">
+    <li class="step" data-step="1"><span class="dot">1</span><span class="label">파일 넣기</span></li>
+    <li class="connector"></li>
+    <li class="step" data-step="2"><span class="dot">2</span><span class="label">확인</span></li>
+    <li class="connector"></li>
+    <li class="step" data-step="3"><span class="dot">3</span><span class="label">다운로드</span></li>
+  </ol>
+
+  <div id="errorArea"></div>
+  <div id="toast-zone" class="toast-zone" aria-live="polite"></div>
+
+  <section class="card" id="uploadCard">
+    <div class="card-head">
+      <h2><span class="step-badge"><svg class="icon-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg></span>엑셀 파일 넣기</h2>
+      <p class="desc">부서·사람별로 받은 엑셀을 한꺼번에 넣으세요. 파일마다 헤더 줄과 열 순서를 찾아 맞추고, 그중 하나를 틀로 삼아 서식 그대로 채워 줍니다.</p>
+    </div>
+    <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="엑셀 파일 넣기">
+      <div class="dz-icon"><svg class="icon-svg" width="26" height="26" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg></div>
+      <div class="dz-label">엑셀 파일들을 여기로 끌어다 놓거나 클릭해서 고르세요</div>
+      <div class="dz-hint">나눠 줬던 <b>빈 양식</b>도 같이 넣으면 그 파일을 틀로 씁니다 (없어도 돼요)</div>
+      <div class="dz-hint">열 순서가 바뀌었거나, 위에 줄을 더 넣었거나, 시트 이름이 달라도 헤더 이름으로 찾아 맞춥니다</div>
+      <input type="file" id="fileInput" accept=".xlsx,.xlsm" multiple>
+    </div>
+    <div class="file-list" id="fileList"></div>
+    <div class="btn-row">
+      <button class="btn-action" id="runBtn" disabled><span class="shine"></span><span class="btn-label">취합하기</span></button>
+    </div>
+  </section>
+
+  <section class="card" id="resultCard" style="display:none;">
+    <div class="card-head">
+      <h2><span class="step-badge"><svg class="icon-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>취합 결과</h2>
+      <p class="desc" id="resultDesc"></p>
+    </div>
+    <div id="summaryArea"></div>
+    <div id="issueArea"></div>
+    <div id="previewArea"></div>
+    <div class="btn-row">
+      <button class="btn btn-outline" id="resetBtn"><svg class="icon-svg" width="16" height="16" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg> 처음으로</button>
+      <button class="btn btn-primary" id="downloadBtn"><svg class="icon-svg" width="16" height="16" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg> 취합본 다운로드</button>
+    </div>
+  </section>
+
+  <footer class="app-footer">
+    <p class="foot-note">모든 처리는 이 브라우저 안에서만 이루어지며 넣은 파일은 어디로도 전송되지 않습니다. 새로고침하면 넣은 파일과 결과는 모두 사라집니다.</p>
+    <div class="foot-links">
+      <span class="foot-contact"><svg class="icon-svg" width="14" height="14" viewBox="0 0 24 24"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>문의 및 수정사항 제보 : 전민지</span>
+      <span class="divider"></span>
+      <a class="repo-link" href="https://github.com/lazy-mj/lazy-merge" target="_blank" rel="noopener"><svg class="icon-svg" width="15" height="15" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><path d="M12 2C6.48 2 2 6.58 2 12.17c0 4.47 2.87 8.26 6.84 9.6.5.1.68-.22.68-.48 0-.24-.01-1.02-.01-1.85-2.78.62-3.37-1.19-3.37-1.19-.45-1.17-1.11-1.48-1.11-1.48-.91-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.55 2.34 1.1 2.91.84.09-.66.35-1.1.63-1.36-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.48A10.02 10.02 0 0 0 22 12.17C22 6.58 17.52 2 12 2Z"/></g></svg> GitHub 저장소 방문하기</a>
+    </div>
+  </footer>
+
+</div>
+
+  <!-- 로딩 순서가 중요합니다: 의존관계 순서대로 나열 -->
+  <script src="/lazy-office/shared/app-core.js"></script>
+  <script src="js/vendor/xlsx.full.min.js"></script>
+  <script src="js/vendor/jszip.min.js"></script>
+  <script src="js/core/text.js"></script>
+  <script src="js/core/grid.js"></script>
+  <script src="js/core/layout.js"></script>
+  <script src="js/core/extract.js"></script>
+  <script src="js/core/checks.js"></script>
+  <script src="js/core/writer.js"></script>
+  <script src="js/core/merge.js"></script>
+  <script src="js/main.js"></script>
+  <script src="/lazy-office/shared/header.js" data-active="merge"></script>
+</body>
+</html>
