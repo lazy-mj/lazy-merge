@@ -5,7 +5,7 @@ const root = path.join(__dirname, "..");
 global.XLSX = require(path.join(root, "js/vendor/xlsx.full.min.js"));
 global.JSZip = require(path.join(root, "js/vendor/jszip.min.js"));
 const load = (p) => (0, eval)(fs.readFileSync(path.join(root, p), "utf8"));
-["text", "grid", "layout", "extract", "checks", "writer", "overlay", "merge"].forEach((m) => load(`js/core/${m}.js`));
+["text", "grid", "layout", "extract", "checks", "writer", "overlay", "sheets", "merge"].forEach((m) => load(`js/core/${m}.js`));
 const nFiles = +(process.argv[2] || 10), nRows = +(process.argv[3] || 1000);
 const t = (label, f) => { const s = Date.now(); const r = f(); console.log(label.padEnd(12), Date.now() - s, "ms"); return r; };
 const ta = async (label, f) => { const s = Date.now(); const r = await f(); console.log(label.padEnd(12), Date.now() - s, "ms"); return r; };

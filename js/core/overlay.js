@@ -190,7 +190,7 @@
       }
       out.push({
         file: from.size ? [...from].join(", ") : home.row.file, srcRow: home.row.srcRow, cells, height: height || null,
-        seq: home.row.seq, baseRow: (list.find((it) => it.fi === baseIndex) || { row: {} }).row.srcRow || null, shared: list.length,
+        seq: home.row.seq, baseRow: (list.find((it) => it.fi === baseIndex && (!tpl.sheetName || it.row.sheet === tpl.sheetName)) || { row: {} }).row.srcRow || null, shared: list.length,
       });
     }
     for (const row of lost) {

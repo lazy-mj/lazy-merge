@@ -9,7 +9,7 @@ const root = path.join(__dirname, "..");
 global.XLSX = require(path.join(root, "js/vendor/xlsx.full.min.js"));
 global.JSZip = require(path.join(root, "js/vendor/jszip.min.js"));
 const load = (p) => (0, eval)(fs.readFileSync(path.join(root, p), "utf8"));
-["text", "grid", "layout", "extract", "checks", "writer", "overlay", "merge"].forEach((m) => load(`js/core/${m}.js`));
+["text", "grid", "layout", "extract", "checks", "writer", "overlay", "sheets", "merge"].forEach((m) => load(`js/core/${m}.js`));
 
 let fails = 0;
 const ok = (cond, msg) => { console.log((cond ? "  ✓ " : "  ✗ ") + msg); if (!cond) fails++; };
@@ -206,6 +206,54 @@ const tplStyle = (r, c) => (r === 1 ? 1 : r === 4 ? 2 : r >= 5 ? 3 : 0);
     const M = MergeCore.run(ms, MergeCore.pickBase(ms));
     ok(!M.overlay && M.rows.length === 40, "같은 사람들의 월별 실적은 포개지 않고 이어 붙임");
     ok(T2.overlay && T2.rows.length === 40, `번호 열이 없어도 담당자+결과물명으로 알아봄 (${T2.key}, ${T2.rows.length}줄)`);
+  }
+
+  console.log("시트가 여러 개인 파일");
+  {
+    const H = ["성명", "부서", "국가", "내용"];
+    const mk = (name, sheets) => {
+      const wb = XLSX.utils.book_new();
+      for (const [n, rows] of sheets) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), n);
+      wb.Workbook = { Sheets: sheets.map((x) => ({ Hidden: x[2] ? 1 : 0 })) };
+      const d = XLSX.write(wb, { type: "array", bookType: "xlsx" });
+      return { name, data: d, book: MergeGrid.readBook(d) };
+    };
+    const guide = ["작성안내", [["작성 안내"], ["한 사람당 한 줄"]]];
+    const set = [
+      mk("a.xlsx", [guide, ["1팀", [H, ["가", "1팀", "미국", "회의"]]], ["2팀", [H, ["나", "2팀", "일본", "회의"], ["다", "2팀", "일본", "전시"]]]]),
+      mk("b.xlsx", [guide, ["제출", [H, ["라", "3팀", "독일", "회의"]]], ["목록", [H, ["숨김", "x", "x", "x"]], true]]),
+      mk("c.xlsx", [["제출", [H, ["마", "4팀", "독일", "회의"]]], ["빈 시트", [H]]]),
+    ];
+    const names = (p) => p.rows.map((r) => r.cells[0].v).join("");
+    for (const bi of [0, 1]) {
+      const R = MergeCore.run(set, bi);
+      ok(R.parts.length === 1 && names(R) === "가나다라마", `팀마다 시트를 나눠 낸 파일도 한 시트에 모두 모음 (양식 ${set[bi].name}: ${names(R)})`);
+      const o = XLSX.read(await MergeCore.write(set[bi].data, R), { type: "array" }).Sheets;
+      if (bi === 0) ok(o["1팀"].A6.v === "마" && !o["2팀"].A2 && o["2팀"].A1.v === "성명", "모은 뒤 양식의 둘째 시트는 비워서 두 번 세지 않게");
+    }
+
+    const G = ["품명", "수량", "보관 장소"];
+    const form = (n, who, items) => mk(n, [["작성안내", [["구분", "설명", "비고"], ["인력", "한 사람당 한 줄", "필수"], ["장비", "장비마다 한 줄", "선택"]]], ["인력", [H, ...who]], ["장비", [G, ...items]]]);
+    const two = [form("양식.xlsx", [], []), form("x.xlsx", [["가", "1팀", "미국", "회의"]], [["서버", 2, "1층"], ["모니터", 5, "2층"]]), form("y.xlsx", [["나", "2팀", "일본", "전시"], ["다", "2팀", "일본", "전시"]], [["노트북", 3, "3층"]]), mk("z.xlsx", [["인력 명단", [H, ["라", "3팀", "독일", "회의"]]]])];
+    const bi = MergeCore.pickBase(two), T = MergeCore.run(two, bi);
+    ok(two[bi].name === "양식.xlsx" && T.parts.map((p) => p.sheetName).join() === "인력,장비" && T.parts.map(names).join() === "가나다라,서버모니터노트북", `시트마다 다른 표는 각각 모음 (${T.parts.map((p) => p.sheetName + ":" + names(p))})`);
+    ok(T.same.join() === "작성안내", "모든 파일이 똑같은 작성안내 시트는 그대로");
+    ok(T.issues.filter((i) => i.kind === "missing-sheet").map((i) => i.file + i.msg).join() === 'z.xlsx"장비" 시트를 찾지 못했어요', "장비 시트가 없는 파일은 알려줌");
+    const w = XLSX.read(await MergeCore.write(two[bi].data, T), { type: "array" }).Sheets;
+    ok(w["인력"].A5.v === "라" && w["장비"].A4.v === "노트북" && w["장비"].B4.v === 3 && w["작성안내"].B3.v === "장비마다 한 줄", "취합본의 시트마다 제자리에");
+    ok(MergeCore.run(two, bi, { skip: ["장비"] }).parts.length === 1, "시트를 골라 뺄 수 있음");
+
+    // 장비 시트를 빼고 낸 파일만 줄이 적어도 그 파일을 양식으로 고르지 않는다
+    const noBlank = [two[1], two[2], two[3]];
+    const nb2 = MergeCore.pickBase(noBlank), N = MergeCore.run(noBlank, nb2);
+    ok(noBlank[nb2].name !== "z.xlsx" && N.parts.length === 2 && N.total === 7, `시트를 다 갖춘 파일을 양식으로 고름 (${noBlank[nb2].name}, ${N.total}줄)`);
+    const forced = MergeCore.run(noBlank, 2);
+    ok(forced.issues.filter((i) => i.kind === "other-sheet" && /"장비" 시트/.test(i.msg)).length === 2, "시트가 모자란 파일을 양식으로 골라도, 빠진 시트를 알려줌");
+
+    const mon = (n, a, b) => mk(n, [["1월", [H, a]], ["2월", [H, b]]]);
+    const ms = [mon("가.xlsx", ["가", "1팀", "미국", "1월"], ["가", "1팀", "미국", "2월"]), mon("나.xlsx", ["나", "2팀", "일본", "1월"], ["나", "2팀", "일본", "2월"]), mk("다.xlsx", [["1월", [H, ["다", "3팀", "독일", "1월"]]], ["2월(수정)", [H, ["다", "3팀", "독일", "2월"]]]])];
+    const M = MergeCore.run(ms, 0);
+    ok(M.parts.map((p) => p.rows.map((r) => r.cells[3].v).join("")).join() === "1월1월1월,2월2월2월", `시트 이름이 파일마다 같으면 이름끼리 모음 (${M.parts.map((p) => p.sheetName + p.rows.length)})`);
   }
 
   console.log("엑셀이 복구 창을 띄우지 않게 (XML이 깨지지 않는지)");

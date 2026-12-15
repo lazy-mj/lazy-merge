@@ -116,7 +116,7 @@
       issues.push({
         level: "warn", kind: "duplicate", msg: `완전히 같은 줄이 ${list.length}개 있어요`,
         detail: what.length > 120 ? what.slice(0, 120) + "…" : what, // 어떤 내용의 줄인지
-        items: list.map((r) => ({ file: r.file, srcRow: r.srcRow })), rowIndexes: list.map((r) => idx.get(r)),
+        items: list.map((r) => ({ file: r.file, sheet: r.sheet, srcRow: r.srcRow })), rowIndexes: list.map((r) => idx.get(r)),
       });
     }
 

@@ -6,7 +6,7 @@
 // ============================================================
 (function (g) {
   "use strict";
-  const L = g.MergeLayout, X = g.MergeExtract, C = g.MergeChecks, O = g.MergeOverlay;
+  const L = g.MergeLayout, X = g.MergeExtract, C = g.MergeChecks, O = g.MergeOverlay, S = g.MergeSheets;
 
   // 파일 하나에서 틀로 쓸 시트와 구조 (헤더 칸이 가장 많은 시트)
   function analyzeAsBase(book) {
@@ -21,7 +21,7 @@
 
   // files: [{ name, book }] → 틀로 쓸 파일의 번호(없으면 -1)
   function pickBase(files) {
-    const cands = files.map((f, i) => ({ i, base: analyzeAsBase(f.book) })).filter((c) => c.base);
+    const cands = files.map((f, i) => ({ i, base: f.legacy ? null : analyzeAsBase(f.book) })).filter((c) => c.base); // .xls 는 양식으로 못 쓴다
     if (!cands.length) return -1;
     // 헤더가 똑같은 파일끼리는 점수도 같으니 묶음마다 한 번만 견준다 (파일이 많을 때 느려지지 않게)
     const sigOf = (c) => c.base.tpl.cols.map((x) => x.label).join("\u0001");
@@ -29,8 +29,16 @@
     // 견줄 상대는 파일이 많으면 고르게 8개만
     const step = Math.max(1, Math.ceil(files.length / 8));
     const sample = files.filter((_, i) => i % step === 0);
+    // 시트가 여러 개인 양식: 다른 파일에도 있는 표를 가장 많이 갖춘 파일이 먼저다 (한 시트를 빼고 낸 파일을 고르면 그 시트를 채울 자리가 없다)
+    const sheetSigs = files.map((f) => new Set(f.book.sheets.filter((s) => !s.hidden).map((s) => L.analyzeTemplate(s)).filter((t) => t && t.cols.length >= 3).map((t) => t.cols.map((x) => x.label).join("\u0001"))));
+    const freq = new Map();
+    for (const set of sheetSigs) for (const s of set) freq.set(s, (freq.get(s) || 0) + 1);
+    for (const c of cands) c.cover = Math.max(1, [...sheetSigs[c.i]].filter((s) => freq.get(s) > 1).length);
+    const most = Math.max(...cands.map((c) => c.cover));
+    const pool = cands.filter((c) => c.cover === most);
+
     let best = null;
-    for (const c of cands) {
+    for (const c of pool) {
       const sig = sigOf(c);
       if (groupScore.has(sig)) {
         const own = X.extractFile(files[c.i].name, { sheets: [c.base.sheet] }, c.base.tpl);
@@ -56,7 +64,7 @@
       const key = { score, rows: own.rows.length, i: c.i };
       if (!best || key.score > best.score + 1e-9 || (Math.abs(key.score - best.score) < 1e-9 && key.rows < best.rows)) best = key;
     }
-    return best.rows ? fullListBase(files, cands, best.i, sigOf) : best.i;
+    return best.rows ? fullListBase(files, pool, best.i, sigOf) : best.i;
   }
 
   // 같은 목록을 나눠 채운 파일들이면, 전체 목록이 다 있는 파일(그중 가장 덜 채운 것 = 원본에 가까운 것)을 틀로
@@ -74,51 +82,122 @@
     return best.i;
   }
 
-  // 표시 글자가 없는 예시 줄: 헤더 바로 아래에 모든 파일이 똑같은 내용으로 갖고 있는 줄.
-  // 데이터에서 빼고, 틀에서는 예시 줄로 그대로 남긴다 (서식도 예시 줄이 아니라 실제 데이터 줄을 따르게)
-  function dropExamples(results, baseIndex, tpl) {
+  // 표시 글자가 없는 예시 줄: 제목 행 바로 아래에 모든 파일이 똑같은 내용으로 갖고 있는 줄.
+  // 데이터에서 빼고, 양식에서는 예시 줄로 그대로 남긴다 (서식도 예시 줄이 아니라 실제 데이터 줄을 따르게)
+  // units: [{ fi, sheet, res }] — 시트 하나에서 뽑은 줄들
+  function dropExamples(units, baseIndex, tpl) {
     const cols = tpl.cols.filter((c) => !c.seq);
     const textOf = (c) => (c ? String(c.text != null ? c.text : c.v).replace(/\s+/g, " ").trim() : "");
     const sig = (row) => cols.map((c) => textOf(row.cells[c.col])).join("\u0001");
-    const filesWith = results.filter((r) => r.rows.length);
+    const filled = units.filter((u) => u.res.rows.length);
+    // 파일이 통째로 똑같으면(같은 파일을 여러 번 넣음) 예시가 아니라 중복이다
+    if (new Set(filled.map((u) => u.res.rows.map(sig).join("\u0002"))).size < 2) return;
     for (let n = 0; n < 3; n++) {
       const count = new Map();
-      for (const r of filesWith) if (r.rows.length && Object.keys(r.rows[0].cells).length >= 3) count.set(sig(r.rows[0]), (count.get(sig(r.rows[0])) || 0) + 1);
+      for (const { res } of filled) if (res.rows.length && Object.keys(res.rows[0].cells).length >= 3) count.set(sig(res.rows[0]), (count.get(sig(res.rows[0])) || 0) + 1);
       const top = [...count.entries()].sort((a, b) => b[1] - a[1])[0];
       // 파일 3개 이상, 그중 80% 이상이 똑같고, 다른 내용도 있는 파일이 있어야 예시로 본다
-      if (!top || top[1] < 3 || top[1] < filesWith.length * 0.8 || !filesWith.some((r) => r.rows.length > 1)) return;
-      results.forEach((r, i) => {
-        if (!r.rows.length || sig(r.rows[0]) !== top[0]) return;
+      if (!top || top[1] < 3 || top[1] < filled.length * 0.8 || !filled.some((u) => u.res.rows.length > 1)) return;
+      for (const u of filled) {
+        const r = u.res;
+        if (!r.rows.length || sig(r.rows[0]) !== top[0]) continue;
         const row = r.rows.shift();
         r.skipped.sample++;
-        if (i === baseIndex && row.srcRow - 1 === tpl.dataStart) { tpl.sampleRows.push(tpl.dataStart); tpl.dataStart++; }
-        if (n === 0 && i === baseIndex) r.issues.push({ level: "info", kind: "example", file: r.fileName, srcRow: row.srcRow, rowIndex: -1, count: top[1], detail: top[0].split("\u0001").filter(Boolean).join(" · "), msg: `파일 ${top[1]}개에 똑같이 들어 있는 줄이라 작성 예시로 보고 뺐어요` });
-      });
+        const own = u.fi === baseIndex && row.sheet === tpl.sheetName;
+        if (own && row.srcRow - 1 === tpl.dataStart) { tpl.sampleRows.push(tpl.dataStart); tpl.dataStart++; }
+        if (n === 0 && own) r.issues.push({ level: "info", kind: "example", file: r.fileName, srcRow: row.srcRow, rowIndex: -1, count: top[1], detail: top[0].split("\u0001").filter(Boolean).join(" · "), msg: `파일 ${top[1]}개에 똑같이 들어 있는 줄이라 작성 예시로 보고 뺐어요` });
+      }
     }
   }
 
-  // files: [{ name, book }], baseIndex → { base, tpl, period, results, rows, issues }
+  // 시트별 결과를 파일마다 하나로
+  function joinByFile(files, units) {
+    return files.map((f, fi) => {
+      const mine = units.filter((u) => u.fi === fi).map((u) => u.res);
+      const skipped = { sample: 0, empty: 0, footer: 0 };
+      for (const r of mine) for (const k in skipped) skipped[k] += r.skipped[k];
+      return {
+        fileName: f.name, sheet: mine.map((r) => r.sheet).filter(Boolean).join(", ") || null,
+        rows: [].concat(...mine.map((r) => r.rows)), issues: [].concat(...mine.map((r) => r.issues)), skipped,
+      };
+    });
+  }
+
+  // files: [{ name, book }], baseIndex → { parts: 시트별 결과, results: 파일별 결과, issues, total, … }
+  // (시트가 하나면 parts[0]의 내용이 맨 위에도 그대로 있다)
   // opts.mode: "auto"(같은 목록이면 포개기) | "append"(무조건 이어 붙이기)
+  // opts.skip: 취합하지 않을 시트 이름들
   // opts.checks === false 면 확인 검사는 건너뛴다 (파일 목록의 줄 수 미리보기용)
   function run(files, baseIndex, opts) {
+    opts = opts || {};
     const baseFile = files[baseIndex];
     const base = analyzeAsBase(baseFile.book);
-    if (!base) throw new Error(`"${baseFile.name}"에서 헤더 줄을 찾지 못해 양식으로 쓸 수 없어요.`);
-    const tpl = base.tpl;
-    const period = C.findPeriod(base.sheet.grid, tpl.headerRow);
-    const results = files.map((f) => X.extractFile(f.name, f === baseFile ? { sheets: [base.sheet] } : f.book, tpl));
-    let key = O.detect(results.map((r) => r.rows), tpl);
-    if (!key) dropExamples(results, baseIndex, tpl);
-    const ov = key && !(opts && opts.mode === "append") ? O.merge(results, baseIndex, tpl, key) : null;
+    if (!base) throw new Error(`"${baseFile.name}"에서 제목 행(열 이름이 적힌 줄)을 찾지 못해 양식으로 쓸 수 없어요.`);
+    const plan = S.plan(files, baseIndex, base);
+    const skip = new Set(opts.skip || []);
+    const found = plan.targets.map((t) => t.sheet.name);
+    let targets = plan.targets.filter((t) => !skip.has(t.sheet.name));
+    if (!targets.length) targets = plan.targets;
+    const parts = targets.map((t) => runSheet(files, baseIndex, t, opts));
+
+    // 어느 시트에도 짝이 없는 파일, 일부 시트가 없는 파일
+    const extra = [...plan.issues];
+    files.forEach((f, fi) => {
+      const has = plan.targets.filter((t) => t.units.some((u) => u.fi === fi && u.res.sheet));
+      if (!has.length) extra.push({ level: "error", file: f.name, msg: "양식과 같은 제목 행(열 이름이 적힌 줄)을 찾지 못해 이 파일은 취합하지 않았어요. 다른 양식이거나 열 이름을 크게 바꾼 파일일 수 있어요." });
+      else for (const t of targets) if (!has.includes(t)) extra.push({ level: "warn", kind: "missing-sheet", file: f.name, msg: `"${t.sheet.name}" 시트를 찾지 못했어요` });
+    });
+    const multi = parts.length > 1 || parts.some((p) => p.units.length > new Set(p.units.map((u) => u.fi)).size);
+    if (multi) for (const p of parts) for (const i of p.issues) if (!i.sheet) i.sheet = i.rowIndex >= 0 && p.rows[i.rowIndex] ? p.rows[i.rowIndex].sheet : p.sheetName;
+
+    else for (const p of parts) for (const i of p.issues) if (i.items) i.items.forEach((x) => delete x.sheet); // 시트가 하나뿐이면 시트 이름은 군더더기
+
+    const results = files.map((f, fi) => {
+      const rs = parts.map((p) => p.results[fi]);
+      const own = extra.filter((i) => i.file === f.name);
+      const names = rs.map((r) => r.sheet).filter(Boolean);
+      return {
+        fileName: f.name, sheet: names.length ? [...new Set(names)].join(", ") : null,
+        rows: [].concat(...rs.map((r) => r.rows)), issues: [].concat(own, ...rs.map((r) => r.issues)),
+        skipped: rs.reduce((a, r) => ({ sample: a.sample + r.skipped.sample, empty: a.empty + r.skipped.empty, footer: a.footer + r.skipped.footer }), { sample: 0, empty: 0, footer: 0 }),
+        filled: parts.reduce((n, p) => n + (p.overlay ? p.overlay.filled[fi] : 0), 0),
+      };
+    });
+    return {
+      ...parts[0], baseIndex, parts, results, multi, found,
+      issues: [].concat(extra, ...parts.map((p) => p.issues)),
+      total: parts.reduce((n, p) => n + p.rows.length, 0),
+      folded: plan.folded.filter((t) => !skip.has(t.sheet.name)).map((t) => ({ sheetName: t.sheet.name, tpl: t.tpl, into: plan.targets.find((x) => x.sig === t.sig).sheet.name })),
+      same: plan.same,
+    };
+  }
+
+  // 양식의 시트 하나에 모으기
+  function runSheet(files, baseIndex, target, opts) {
+    const { tpl, units } = target;
+    tpl.sheetName = target.sheet.name;
+    const period = C.findPeriod(target.sheet.grid, tpl.headerRow);
+    let results = joinByFile(files, units);
+    const key = O.detect(results.map((r) => r.rows), tpl);
+    if (!key) { dropExamples(units, baseIndex, tpl); results = joinByFile(files, units); }
+    const ov = key && opts.mode !== "append" ? O.merge(results, baseIndex, tpl, key) : null;
     const rows = ov ? ov.rows : [].concat(...results.map((r) => r.rows));
     // 포갠 목록은 원래 있던 빈 칸·비슷한 줄이 많아 "빈 칸"·"중복 줄" 검사는 뺀다
-    const checks = opts && opts.checks === false ? [] : C.run(rows, tpl, period).filter((i) => !ov || (i.kind !== "blank" && i.kind !== "duplicate"));
-    const issues = [].concat(...results.map((r) => r.issues), ov ? ov.issues : [], checks);
+    const checks = opts.checks === false ? [] : C.run(rows, tpl, period).filter((i) => !ov || (i.kind !== "blank" && i.kind !== "duplicate"));
     return {
-      baseIndex, sheetName: base.sheet.name, tpl, period, results, rows, issues,
+      sheetName: target.sheet.name, tpl, period, units, results, rows,
+      issues: [].concat(...results.map((r) => r.issues), ov ? ov.issues : [], checks),
       key: key && key.cols.map((c) => tpl.cols.find((x) => x.col === c).short), overlay: ov,
     };
   }
 
-  g.MergeCore = { pickBase, run, analyzeAsBase };
+  // 결과 → xlsx. 시트마다 차례로 채우고, 한 시트로 모은 나머지 시트는 비운다
+  async function write(data, R) {
+    let out = data;
+    for (const p of R.parts) out = await g.MergeWriter.fillTemplate(out, p.sheetName, p.tpl, p.rows);
+    for (const f of R.folded) out = await g.MergeWriter.fillTemplate(out, f.sheetName, f.tpl, []);
+    return out;
+  }
+
+  g.MergeCore = { pickBase, run, write, analyzeAsBase };
 })(typeof window !== "undefined" ? window : globalThis);

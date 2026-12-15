@@ -13,6 +13,7 @@
     baseId: null,
     baseManual: false,
     result: null,
+    skip: [], // 취합하지 않기로 한 시트 이름
     mode: "auto", // auto: 같은 목록을 나눠 채운 파일이면 줄끼리 포개기, append: 무조건 이어 붙이기
   };
   let nextId = 1;
@@ -39,8 +40,8 @@
       n++;
       $("#runBtn .btn-label").textContent = `파일 읽는 중 ${n}/${all.length}`;
       await new Promise((r) => setTimeout(r, 0));
-      if (!/\.(xlsx|xlsm)$/i.test(file.name)) {
-        AppCore.toast.show(`${file.name}: xlsx 파일만 넣을 수 있어요` + (/\.xls$/i.test(file.name) ? " (xls는 엑셀에서 xlsx로 다시 저장해 주세요)" : ""), "error");
+      if (!/\.(xlsx|xlsm|xls)$/i.test(file.name)) {
+        AppCore.toast.show(`${file.name}: 엑셀 파일(xlsx, xls)만 넣을 수 있어요`, "error");
         continue;
       }
       if (state.files.some((f) => f.name === file.name && f.size === file.size)) continue;
@@ -49,6 +50,7 @@
       try {
         entry.data = await readFile(file);
         entry.book = await MergeGrid.readBookSafe(entry.data);
+        entry.legacy = MergeGrid.isLegacy(entry.data);
       } catch (e) {
         console.error(e);
         entry.error = "파일을 읽지 못했어요 (암호가 걸려 있거나 손상된 파일일 수 있어요)";
@@ -75,7 +77,7 @@
     let preview = null;
     if (state.baseId != null) {
       try {
-        preview = MergeCore.run(goods, goods.findIndex((f) => f.id === state.baseId), { checks: false, mode: state.mode }); // 줄 수만 (검사는 취합할 때)
+        preview = MergeCore.run(goods, goods.findIndex((f) => f.id === state.baseId), { checks: false, mode: state.mode, skip: state.skip }); // 줄 수만 (검사는 취합할 때)
       } catch (e) { console.error(e); }
     }
     const byName = new Map((preview ? preview.results : []).map((r) => [r.fileName, r]));
@@ -87,14 +89,14 @@
             let status;
             if (f.error) status = `<span class="st st-err">${esc(f.error)}</span>`;
             else if (!r) status = `<span class="st">-</span>`;
-            else if (!r.sheet) status = `<span class="st st-err">헤더를 찾지 못함 · 제외</span>`;
+            else if (!r.sheet) status = `<span class="st st-err">제목 행을 찾지 못함 · 제외</span>`;
             else {
               const warn = r.issues.filter((i) => i.level !== "info").length;
               status = `<span class="st st-ok">${r.rows.length}줄</span>` + (warn ? `<span class="st st-warn">확인 ${warn}</span>` : "");
             }
             const isBase = f.id === state.baseId;
             return `<div class="fl-row${isBase ? " is-base" : ""}">
-              <label class="fl-base" title="이 파일을 양식으로 쓰기"><input type="radio" name="base" value="${f.id}" ${isBase ? "checked" : ""} ${f.book ? "" : "disabled"}><span>${isBase ? "양식" : "양식으로"}</span></label>
+              <label class="fl-base" title="${f.legacy ? "옛날 형식(.xls)은 내용만 가져올 수 있어요. 양식으로 쓰려면 xlsx로 저장해 주세요" : "이 파일을 양식으로 쓰기"}"><input type="radio" name="base" value="${f.id}" ${isBase ? "checked" : ""} ${f.book && !f.legacy ? "" : "disabled"}><span>${isBase ? "양식" : "양식으로"}</span></label>
               <span class="fl-name" title="${esc(f.name)}">${esc(f.name)}</span>
               <span class="fl-status">${status}</span>
               <button class="fl-remove" data-id="${f.id}" aria-label="${esc(f.name)} 빼기">✕</button>
@@ -102,7 +104,8 @@
           })
           .join("")
       : "";
-    const total = preview ? preview.rows.length : 0;
+    if (goods.length && goods.every((f) => f.legacy)) $("#fileList").innerHTML += `<div class="fl-note">옛날 형식(.xls)만 있으면 서식을 살려 취합할 수 없어요. 그중 하나를 엑셀에서 <b>xlsx로 저장</b>해 같이 넣어 주세요.</div>`;
+    const total = preview ? preview.total : 0;
     $("#runBtn").disabled = !preview || !total;
     $("#runBtn .btn-label").textContent = total ? `${total}줄 취합하기` : "취합하기";
     AppCore.stepper.set(1);
@@ -122,7 +125,7 @@
     $("#runBtn .btn-label").textContent = "취합하는 중…";
     await new Promise((r) => setTimeout(r, 30));
     try {
-      state.result = MergeCore.run(goods, goods.findIndex((f) => f.id === state.baseId), { mode: state.mode });
+      state.result = MergeCore.run(goods, goods.findIndex((f) => f.id === state.baseId), { mode: state.mode, skip: state.skip });
     } catch (e) {
       AppCore.error.show(e.message, "errorArea");
       renderFiles();
@@ -144,7 +147,9 @@
     blank: "빈 칸",
     "missing-col": "없는 열",
     "extra-col": "양식에 없는 열",
-    "renamed-col": "헤더 이름 다름",
+    "other-sheet": "가져오지 않은 시트",
+    "missing-sheet": "없는 시트",
+    "renamed-col": "열 이름 다름",
     "no-rows": "빈 파일",
     conflict: "파일끼리 값이 다름",
     changed: "원래 값을 고친 칸",
@@ -161,7 +166,7 @@
   // 줄 목록: 한 줄에 하나씩 [행 | 파일 | 설명]. 길면 10개만 보이고 나머지는 접어 둔다
   const SHOW = 10;
   function issueRows(items) {
-    const li = (i) => `<li>${i.srcRow ? `<span class="iss-row">${i.srcRow}행</span>` : ""}<span class="iss-text">${i.file ? `<span class="iss-file">${esc(i.file)}</span>` : ""}${i.msg ? `<span class="iss-msg">${esc(i.msg)}</span>` : ""}</span></li>`;
+    const li = (i) => `<li>${i.srcRow ? `<span class="iss-row">${i.srcRow}행</span>` : ""}<span class="iss-text">${i.file ? `<span class="iss-file">${esc(i.file)}${i.sheet ? ` <em>${esc(i.sheet)} 시트</em>` : ""}</span>` : ""}${i.msg ? `<span class="iss-msg">${esc(i.msg)}</span>` : ""}</span></li>`;
     const rest = items.slice(SHOW);
     return `<ul class="iss-list">${items.slice(0, SHOW).map(li).join("")}</ul>` +
       (rest.length ? `<details class="iss-more"><summary>${rest.length}개 더 보기</summary><ul class="iss-list">${rest.slice(0, 500).map(li).join("")}</ul>${rest.length > 500 ? `<p class="iss-desc">… 외 ${rest.length - 500}개</p>` : ""}</details>` : "");
@@ -169,7 +174,7 @@
   // 앞에 숫자만 두면 순서처럼 보여서, 이름 뒤에 단위까지 붙인다: "중복 줄 12줄", "빈 칸 3칸"
   function countText(k, list) {
     if (k === "duplicate") return `${list.reduce((n, i) => n + i.items.length, 0)}줄`;
-    const unit = { error: "개", blank: "칸", conflict: "칸", changed: "칸", "error-value": "칸", "no-key": "줄", "new-row": "줄" }[k] || "건";
+    const unit = { error: "개", "other-sheet": "개", "missing-sheet": "개", blank: "칸", conflict: "칸", changed: "칸", "error-value": "칸", "no-key": "줄", "new-row": "줄" }[k] || "건";
     return `${list.length}${unit}`;
   }
   // 소제목이 있는 것(중복 묶음, 같은 열의 빈 칸)은 소제목 아래에 나열한다
@@ -180,7 +185,7 @@
       if (i.items) groups.set(i, { title: i.msg, detail: i.detail, items: i.items });
       else if (i.head) {
         if (!groups.has(i.head)) groups.set(i.head, { title: i.head, items: [], count: true });
-        groups.get(i.head).items.push({ file: i.file, srcRow: i.srcRow });
+        groups.get(i.head).items.push({ file: i.file, sheet: i.sheet, srcRow: i.srcRow });
       } else plain.push(i);
     }
     return [...groups.values()]
@@ -191,31 +196,44 @@
   function renderResult() {
     const R = state.result;
     const base = goodFiles()[R.baseIndex];
+    const multi = R.parts.length > 1;
     const used = R.results.filter((r) => r.rows.length);
     const excluded = R.results.filter((r) => !r.sheet);
     $("#resultDesc").innerHTML =
-      `파일 <b>${used.length}</b>개에서 <b>${R.rows.length}</b>줄을 모았어요. 양식: <b>${esc(base.name)}</b> (${esc(R.sheetName)} 시트, 헤더 ${R.tpl.headerRow + 1}행)` +
-      (R.period ? ` · 집계 기간 ${esc(R.period.text)}` : "");
+      `파일 <b>${used.length}</b>개에서 <b>${R.total}</b>줄을 모았어요. 양식: <b>${esc(base.name)}</b>` + (multi ? "" : ` (${esc(R.sheetName)} 시트, 제목 행 ${R.tpl.headerRow + 1}행)`) +
+      (R.period && !multi ? ` · 집계 기간 ${esc(R.period.text)}` : "");
 
     // 같은 목록을 나눠 채운 파일들이면 어떻게 합쳤는지 알리고, 바꿀 수 있게
-    const keyText = R.key ? R.key.map((k) => `"${k}"`).join(" + ") : "";
-    $("#modeArea").innerHTML = !R.key ? "" : R.overlay
+    const keyed = R.parts.find((p) => p.key);
+    const keyText = keyed ? keyed.key.map((k) => `"${k}"`).join(" + ") : "";
+    const overlaid = R.parts.some((p) => p.overlay);
+    $("#modeArea").innerHTML = !keyed ? "" : overlaid
       ? `<div class="mode-note"><p><b>같은 목록을 나눠 채운 파일들로 보여서, 같은 줄끼리 한 줄로 합쳤어요.</b><br>같은 줄인지는 ${esc(keyText)}(으)로 구분했어요.</p><button type="button" class="mode-btn" data-mode="append">합치지 않고 이어 붙이기</button></div>`
       : `<div class="mode-note"><p><b>모든 줄을 그대로 이어 붙였어요.</b><br>같은 목록을 나눠 채운 파일들로 보여요. 같은 줄이 여러 번 나올 수 있어요.</p><button type="button" class="mode-btn" data-mode="auto">같은 줄끼리 합치기</button></div>`;
 
     // 모든 파일에 똑같이 든 작성 예시 줄을 뺐으면 무엇을 뺐는지 보여준다
     const exs = R.issues.filter((i) => i.kind === "example");
-    if (exs.length) $("#modeArea").innerHTML += `<div class="mode-note"><p><b>작성 예시 줄은 빼고 모았어요.</b> 파일 ${exs[0].count}개에 똑같이 들어 있는 줄이에요. 취합본에는 양식에 있던 예시로 한 번만 남아요.<br><span class="mode-sub">뺀 줄(${exs[0].srcRow}행): ${esc(exs[0].detail.length > 110 ? exs[0].detail.slice(0, 110) + "…" : exs[0].detail)}</span></p></div>`;
+    // 시트가 여러 개면 시트마다 몇 줄인지, 취합할 시트를 고를 수 있게
+    if (R.found.length > 1) {
+      const on = new Map(R.parts.map((p) => [p.sheetName, p]));
+      $("#modeArea").innerHTML += `<div class="mode-note"><p><b>시트마다 따로 모았어요.</b> 취합하지 않을 시트는 눌러서 끄세요.<span class="sheet-chips">${R.found
+        .map((n) => `<button type="button" class="sheet-chip${on.has(n) ? " is-on" : ""}" data-sheet="${esc(n)}" aria-pressed="${on.has(n)}">${esc(n)} <b>${on.has(n) ? `${on.get(n).rows.length}줄` : "안 함"}</b></button>`)
+        .join("")}</span>${R.same.length ? `<span class="mode-sub">모든 파일이 똑같아서 그대로 둔 시트: ${esc(R.same.join(", "))}</span>` : ""}</p></div>`;
+    }
+    if (R.folded.length) $("#modeArea").innerHTML += `<div class="mode-note"><p><b>같은 표가 여러 시트에 나뉘어 있어 "${esc(R.folded[0].into)}" 시트에 모두 모았어요.</b><br><span class="mode-sub">취합본에서 비워 둔 시트: ${esc(R.folded.map((f) => f.sheetName).join(", "))}</span></p></div>`;
+    if (exs.length) $("#modeArea").innerHTML += `<div class="mode-note"><p><b>작성 예시 줄은 빼고 모았어요.</b> 파일 ${exs[0].count}개에 똑같이 들어 있는 줄이에요. 취합본에는 양식에 있던 예시로 한 번만 남아요.<br>${exs
+      .map((x) => `<span class="mode-sub">뺀 줄(${multi && x.sheet ? `${esc(x.sheet)} ` : ""}${x.srcRow}행): ${esc(x.detail.length > 110 ? x.detail.slice(0, 110) + "…" : x.detail)}</span>`)
+      .join("<br>")}</p></div>`;
 
     // 파일별 요약: 제외된 파일을 맨 위로, 10개까지만 보이고 나머지는 "더 보기"
     const TOP = 10;
     const order0 = R.results.map((r, ri) => [r, ri]).sort((a, b) => !!a[0].sheet - !!b[0].sheet || a[1] - b[1]);
     $("#summaryArea").classList.remove("is-open");
-    $("#summaryArea").innerHTML = `<table class="sum-table"><thead><tr><th>파일</th><th>시트</th><th>${R.overlay ? "읽은 줄" : "가져온 줄"}</th>${R.overlay ? "<th>채운 칸</th>" : ""}<th>건너뛴 줄</th></tr></thead><tbody>${order0
+    $("#summaryArea").innerHTML = `<table class="sum-table"><thead><tr><th>파일</th><th>시트</th><th>${overlaid ? "읽은 줄" : "가져온 줄"}</th>${overlaid ? "<th>채운 칸</th>" : ""}<th>건너뛴 줄</th></tr></thead><tbody>${order0
       .map(([r, ri], n) => {
         const sk = r.skipped;
         const skipped = [sk.sample && `작성 예시·안내 ${sk.sample}`, sk.empty && `빈 줄 ${sk.empty}`, sk.footer && `합계·안내 ${sk.footer}`].filter(Boolean).join(", ");
-        return `<tr class="${r.sheet ? "" : "row-err"}${n >= TOP ? " sum-extra" : ""}"><td>${esc(r.fileName)}</td><td>${esc(r.sheet || "헤더 못 찾음 · 제외")}</td><td class="num">${r.rows.length}</td>${R.overlay ? `<td class="num">${R.overlay.filled[ri]}</td>` : ""}<td>${esc(skipped || "-")}</td></tr>`;
+        return `<tr class="${r.sheet ? "" : "row-err"}${n >= TOP ? " sum-extra" : ""}"><td>${esc(r.fileName)}</td><td>${esc(r.sheet || "제목 행 못 찾음 · 제외")}</td><td class="num">${r.rows.length}</td>${overlaid ? `<td class="num">${r.filled}</td>` : ""}<td>${esc(skipped || "-")}</td></tr>`;
       })
       .join("")}</tbody></table>${order0.length > TOP ? `<button type="button" class="sum-more" aria-expanded="false">나머지 파일 ${order0.length - TOP}개 더 보기</button>` : ""}`;
 
@@ -227,7 +245,7 @@
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(i);
     }
-    const order = ["error", "conflict", "no-key", "new-row", "missing-col", "extra-col", "error-value", "out-of-period", "date-format", "variant", "duplicate", "changed", "same-key", "blank", "renamed-col", "no-rows"];
+    const order = ["error", "other-sheet", "missing-sheet", "conflict", "no-key", "new-row", "missing-col", "extra-col", "error-value", "out-of-period", "date-format", "variant", "duplicate", "changed", "same-key", "blank", "renamed-col", "no-rows"];
     const keys = [...groups.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b));
     $("#issueArea").innerHTML = issues.length
       ? `<div class="card-head check-head"><h2><span class="step-badge"><svg class="icon-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v4"/><path d="M11 15h.01"/></svg></span>확인해 보세요</h2><p class="desc">중복되거나 비어 있는 칸처럼 잘못 적었을 수 있는 항목이에요. 맞는지 확인하고, 틀린 곳은 취합본에서 고치거나 원본을 고쳐 다시 넣어 주세요.</p></div><div class="iss-box">` +
@@ -253,12 +271,12 @@
     btn.textContent = "취합본 만드는 중…";
     await new Promise((r) => setTimeout(r, 30));
     try {
-      const bytes = await MergeWriter.fillTemplate(base.data, R.sheetName, R.tpl, R.rows);
+      const bytes = await MergeCore.write(base.data, R);
       const blob = new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       const stem = base.name.replace(/\.(xlsx|xlsm)$/i, "");
-      a.download = `${stem}_취합${R.rows.length}건.xlsx`;
+      a.download = `${stem}_취합${R.total}건.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -279,6 +297,7 @@
     state.baseId = null;
     state.baseManual = false;
     state.mode = "auto";
+    state.skip = [];
     state.result = null;
     $("#resultCard").style.display = "none";
     $("#uploadCard").style.display = "block";
@@ -318,6 +337,14 @@
       b.textContent = open ? "접기" : `나머지 파일 ${$("#summaryArea").querySelectorAll(".sum-extra").length}개 더 보기`;
     });
     $("#modeArea").addEventListener("click", (e) => {
+      const chip = e.target.closest(".sheet-chip");
+      if (chip) {
+        const n = chip.dataset.sheet, R = state.result;
+        if (state.skip.includes(n)) state.skip = state.skip.filter((x) => x !== n);
+        else if (R.parts.length > 1) state.skip = [...state.skip, n];
+        else return void AppCore.toast.show("시트를 하나는 남겨 두세요", "error");
+        return void runMerge();
+      }
       const b = e.target.closest(".mode-btn");
       if (!b) return;
       state.mode = b.dataset.mode;

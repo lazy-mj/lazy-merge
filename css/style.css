@@ -42,11 +42,11 @@
 }
 .sum-extra{display:none;}
 .is-open .sum-extra{display:table-row;}
-.sum-more{display:block; width:100%; padding:10px; border:0; border-bottom:1px solid rgba(79,95,234,.14); background:rgba(79,95,234,.05); font:inherit; font-size:13px; font-weight:700; color:var(--primary); cursor:pointer;}
-.sum-more:hover{background:rgba(79,95,234,.10);}
+.sum-more{display:block; width:100%; padding:10px; border:0; border-bottom:1px solid rgba(79,95,234,.10); background:rgba(79,95,234,.025); font:inherit; font-size:13px; font-weight:700; color:var(--primary); cursor:pointer;}
+.sum-more:hover{background:rgba(79,95,234,.06);}
 
 /* 안내 상자: 푸른 유리 */
-.mode-note{display:flex; align-items:center; gap:14px; margin:0 0 16px; padding:13px 16px; border:1px solid rgba(255,255,255,.9); border-radius:14px; background:linear-gradient(120deg, rgba(79,95,234,.09), rgba(56,189,248,.10)); box-shadow:inset 0 0 0 1px rgba(79,95,234,.10);}
+.mode-note{display:flex; align-items:center; gap:14px; margin:0 0 16px; padding:13px 16px; border:1px solid rgba(255,255,255,.9); border-radius:14px; background:linear-gradient(120deg, rgba(79,95,234,.04), rgba(56,189,248,.05)); box-shadow:inset 0 0 0 1px rgba(79,95,234,.10);}
 .mode-note p{flex:1; margin:0; font-size:13px; line-height:1.6; color:var(--ink);}
 .mode-sub{font-size:12.5px; color:var(--ink-soft);}
 .mode-btn{flex:none; padding:8px 13px; border:1px solid rgba(79,95,234,.25); border-radius:999px; background:rgba(255,255,255,.75); font:inherit; font-size:12.5px; font-weight:700; color:var(--primary-dark); cursor:pointer;}
@@ -54,8 +54,8 @@
 
 /* 확인해 보세요: 제목은 "취합 결과"와 같은 모양, 항목은 유리 상자 하나에 */
 .check-head{margin:38px 0 14px;}
-.iss-box{border-radius:18px; overflow:hidden; border:1px solid rgba(255,255,255,.95); background:linear-gradient(135deg, rgba(79,95,234,.08) 0%, rgba(56,189,248,.12) 55%, rgba(129,140,248,.08) 100%), rgba(255,255,255,.6); backdrop-filter:blur(14px) saturate(160%); -webkit-backdrop-filter:blur(14px) saturate(160%); box-shadow:0 10px 30px rgba(58,70,196,.10), inset 0 0 0 1px rgba(79,95,234,.10);}
-.iss + .iss{border-top:1px solid rgba(79,95,234,.12);}
+.iss-box{border-radius:18px; overflow:hidden; border:1px solid rgba(255,255,255,.95); background:linear-gradient(135deg, rgba(79,95,234,.035) 0%, rgba(56,189,248,.05) 55%, rgba(129,140,248,.035) 100%), rgba(255,255,255,.7); backdrop-filter:blur(14px) saturate(160%); -webkit-backdrop-filter:blur(14px) saturate(160%); box-shadow:0 8px 24px rgba(58,70,196,.06), inset 0 0 0 1px rgba(79,95,234,.08);}
+.iss + .iss{border-top:1px solid rgba(79,95,234,.08);}
 .iss summary{cursor:pointer; padding:15px 18px; display:flex; align-items:center; gap:13px; list-style:none; transition:background .15s;}
 .iss summary::-webkit-details-marker{display:none;}
 .iss > summary:hover{background:rgba(255,255,255,.55);}
@@ -93,3 +93,9 @@
 .iss-more[open] > summary{display:none !important;}
 @media (prefers-reduced-motion: reduce){.iss-nudge .iss-open{animation:none !important}}
 @media (max-width:560px){.iss-open{display:none} .iss-body{padding-left:18px} .mode-note{flex-direction:column; align-items:stretch}}
+.iss-file em{margin-left:4px; font-style:normal; font-size:12px; color:var(--primary);}
+.sheet-chips{display:flex; flex-wrap:wrap; gap:8px; margin:9px 0 4px;}
+.sheet-chip{padding:6px 13px; border-radius:999px; border:1px dashed rgba(91,107,124,.4); background:transparent; font:inherit; font-size:13px; font-weight:600; color:var(--ink-soft); cursor:pointer;}
+.sheet-chip.is-on{border:1px solid rgba(79,95,234,.28); background:rgba(255,255,255,.85); color:var(--ink);}
+.sheet-chip.is-on b{color:var(--primary);}
+.fl-note{margin-top:10px; padding:11px 14px; border-radius:12px; background:var(--danger-bg); font-size:13px; color:var(--ink);}

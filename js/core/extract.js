@@ -55,7 +55,7 @@
     }
     const need = Math.max(2, Math.ceil(tpl.cols.length * 0.5));
     if (!best || Object.keys(best.m.map).length < need) {
-      issue("error", "양식의 헤더 줄을 찾지 못해 이 파일은 취합하지 않았어요. 다른 양식이거나 헤더를 크게 바꾼 파일일 수 있어요.");
+      issue("error", "양식과 같은 제목 행(열 이름이 적힌 줄)을 찾지 못해 이 파일은 취합하지 않았어요. 다른 양식이거나 열 이름을 크게 바꾼 파일일 수 있어요.");
       return res;
     }
     const { sh, m } = best;
@@ -75,7 +75,7 @@
         renamed.push(`"${T.shortLabel(sl)}" → "${tc.short}"`);
       }
     }
-    if (renamed.length) issue("info", `헤더 이름이 달라서 이렇게 짝지었어요: ${renamed.join(", ")}`, { kind: "renamed-col" });
+    if (renamed.length) issue("info", `열 이름이 달라서 이렇게 짝지었어요: ${renamed.join(", ")}`, { kind: "renamed-col" });
 
     const srcSeq = tpl.seqCol >= 0 ? m.map[tpl.seqCol] : -1;
     const dataCols = tpl.cols.filter((c) => !c.seq);
@@ -109,7 +109,7 @@
       for (const ex of m.extra) {
         if (T.cellText(row[ex.col])) extraFilled.set(ex.label, (extraFilled.get(ex.label) || 0) + 1);
       }
-      res.rows.push({ file: fileName, srcRow: r + 1, cells, map: m.map, seq: seqAt >= 0 ? convertCell(row[seqAt]).out : null, height: (sh.heights && sh.heights[r]) || null });
+      res.rows.push({ file: fileName, sheet: sh.name, srcRow: r + 1, cells, map: m.map, seq: seqAt >= 0 ? convertCell(row[seqAt]).out : null, height: (sh.heights && sh.heights[r]) || null });
     }
 
     for (const [label, n] of extraFilled) {

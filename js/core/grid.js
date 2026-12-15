@@ -75,5 +75,11 @@
     return readBook(await normalizePackage(data));
   }
 
-  g.MergeGrid = { readBook, readBookSafe, sheetToGrid, normalizePackage };
+  // 옛날 엑셀(.xls)인지: 읽을 수는 있지만 서식을 살려 다시 쓸 수 없어 양식으로는 못 쓴다
+  function isLegacy(data) {
+    const b = data instanceof Uint8Array ? data : new Uint8Array(data, 0, Math.min(8, data.byteLength));
+    return b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0;
+  }
+
+  g.MergeGrid = { isLegacy, readBook, readBookSafe, sheetToGrid, normalizePackage };
 })(typeof window !== "undefined" ? window : globalThis);
