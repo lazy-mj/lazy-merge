@@ -30,10 +30,23 @@
     const step = Math.max(1, Math.ceil(files.length / 8));
     const sample = files.filter((_, i) => i % step === 0);
     // 시트가 여러 개인 양식: 다른 파일에도 있는 표를 가장 많이 갖춘 파일이 먼저다 (한 시트를 빼고 낸 파일을 고르면 그 시트를 채울 자리가 없다)
-    const sheetSigs = files.map((f) => new Set(f.book.sheets.filter((s) => !s.hidden).map((s) => L.analyzeTemplate(s)).filter((t) => t && t.cols.length >= 3).map((t) => t.cols.map((x) => x.label).join("\u0001"))));
+    const sheetSigs = files.map((f) => new Set(f.book.sheets.filter((s) => !s.hidden).map((s) => L.analyzeTemplate(s)).filter((t) => t && t.cols.length >= 3).map(L.tableKey)));
     const freq = new Map();
     for (const set of sheetSigs) for (const s of set) freq.set(s, (freq.get(s) || 0) + 1);
-    for (const c of cands) c.cover = Math.max(1, [...sheetSigs[c.i]].filter((s) => freq.get(s) > 1).length);
+    // 표는 같아도 제목이 다르거나(정규직/계약직 신청서) 여러 파일이 같은 이름을 쓰는 시트(1월/2월)는 따로 센다
+    const names = new Map();
+    for (const f of files) for (const n of new Set(f.book.sheets.filter((s) => !s.hidden).map((s) => s.name))) names.set(n, (names.get(n) || 0) + 1);
+    for (const c of cands) {
+      const kinds = new Map();
+      for (const s of files[c.i].book.sheets) {
+        const t = s.hidden ? null : L.analyzeTemplate(s);
+        const sig = t && L.tableKey(t);
+        if (!t || !(freq.get(sig) > 1)) continue;
+        const k = sig + "\u0002" + L.titleOf(s, t.headerRow);
+        kinds.set(k, (kinds.get(k) || 0) + (names.get(s.name) > 1 ? 1 : 0));
+      }
+      c.cover = Math.max(1, [...kinds.values()].reduce((n, v) => n + Math.max(1, v), 0));
+    }
     const most = Math.max(...cands.map((c) => c.cover));
     const pool = cands.filter((c) => c.cover === most);
 
@@ -145,12 +158,17 @@
     files.forEach((f, fi) => {
       const has = plan.targets.filter((t) => t.units.some((u) => u.fi === fi && u.res.sheet));
       if (!has.length) extra.push({ level: "error", file: f.name, msg: "양식과 같은 제목 행(열 이름이 적힌 줄)을 찾지 못해 이 파일은 취합하지 않았어요. 다른 양식이거나 열 이름을 크게 바꾼 파일일 수 있어요." });
-      else for (const t of targets) if (!has.includes(t)) extra.push({ level: "warn", kind: "missing-sheet", file: f.name, msg: `"${t.sheet.name}" 시트를 찾지 못했어요` });
+      // 몇 사람만 내는 시트(해당자만)는 없는 게 보통이라, 절반 넘게 낸 시트만 알린다
+      else for (const t of targets) if (!has.includes(t) && new Set(t.units.map((u) => u.fi)).size > files.length / 2) extra.push({ level: "warn", kind: "missing-sheet", file: f.name, msg: `"${t.sheet.name}" 시트를 찾지 못했어요` });
     });
     const multi = parts.length > 1 || parts.some((p) => p.units.length > new Set(p.units.map((u) => u.fi)).size);
     if (multi) for (const p of parts) for (const i of p.issues) if (!i.sheet) i.sheet = i.rowIndex >= 0 && p.rows[i.rowIndex] ? p.rows[i.rowIndex].sheet : p.sheetName;
 
     else for (const p of parts) for (const i of p.issues) if (i.items) i.items.forEach((x) => delete x.sheet); // 시트가 하나뿐이면 시트 이름은 군더더기
+
+    // 시트 하나만 비었고 다른 시트는 채운 파일은 "빈 파일"이 아니다
+    const wrote = new Set([].concat(...parts.map((p) => p.units.filter((u) => u.res.rows.length).map((u) => files[u.fi].name))));
+    for (const p of parts) for (const o of [p, ...p.results]) o.issues = o.issues.filter((i) => i.kind !== "no-rows" || !wrote.has(i.file));
 
     const results = files.map((f, fi) => {
       const rs = parts.map((p) => p.results[fi]);
@@ -167,7 +185,7 @@
       ...parts[0], baseIndex, parts, results, multi, found,
       issues: [].concat(extra, ...parts.map((p) => p.issues)),
       total: parts.reduce((n, p) => n + p.rows.length, 0),
-      folded: plan.folded.filter((t) => !skip.has(t.sheet.name)).map((t) => ({ sheetName: t.sheet.name, tpl: t.tpl, into: plan.targets.find((x) => x.sig === t.sig).sheet.name })),
+      folded: plan.folded.filter((t) => !skip.has(t.sheet.name)).map((t) => ({ sheetName: t.sheet.name, tpl: t.tpl, into: t.into.sheet.name })),
       same: plan.same,
     };
   }

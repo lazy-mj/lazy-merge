@@ -78,8 +78,8 @@
         })
         .join(" ");
     }
-    // 수식 안의 A1 참조 (다른 시트 참조 X!A1, 함수 이름 LOG10( , 따옴표 안 글자는 그대로)
-    const REF = /(^|[^A-Za-z0-9_!$.'\]])(\$?[A-Z]{1,3}\$?\d+)(?::(\$?[A-Z]{1,3}\$?\d+))?(?![\w(!])/g;
+    // 수식 안의 A1 참조 (다른 시트 참조 X!A1, X!A1:B9의 뒤쪽, 함수 이름 LOG10( , 따옴표 안 글자는 그대로)
+    const REF = /(^|[^A-Za-z0-9_!$.'\]:])(\$?[A-Z]{1,3}\$?\d+)(?::(\$?[A-Z]{1,3}\$?\d+))?(?![\w(!])/g;
     function formula(f) {
       return f
         .split('"')
@@ -265,9 +265,10 @@
     }
     const slots = E - D + 1;
     const N = rows.length;
-    const total = Math.max(N, slots);
-    const delta = Math.max(0, N - slots);
-    const newEnd = D + N - 1; // 범위를 넓힐 끝줄. 양식의 빈 줄이 남으면 필터·인쇄 범위를 빈 줄까지 늘리지 않는다
+    // 예시 줄만 있는 양식에 응답이 없으면 빈 줄 하나는 남긴다 (드롭다운이 예시 줄과 함께 사라지지 않게)
+    const total = Math.max(N, slots, layout.sampleRows.length ? 1 : 0);
+    const delta = total - slots;
+    const newEnd = D + (slots ? N : total) - 1; // 범위를 넓힐 끝줄. 양식의 빈 줄이 남으면 필터·인쇄 범위를 빈 줄까지 늘리지 않는다
     const sh = makeShifter(D, E, delta, newEnd);
 
     // 서식 본보기 줄: 데이터 첫 줄 → 없으면 마지막 샘플 줄. 모든 데이터 줄을 이 서식으로 맞춘다
@@ -288,7 +289,27 @@
     };
     // 열마다: 데이터 첫 줄 → 데이터 영역의 다른 줄 → 샘플 줄 순으로 서식이 있는 것을 쓴다
     // (빈 칸 줄에 순번 칸만 있고 나머지 칸이 비어 있는 양식 대비)
-    // 서식 번호 → 바탕색만 뺀 같은 서식 번호 (styles.xml에 새로 추가)
+    // 글꼴 번호 → 예시라고 칠한 글자색·기울임만 뺀 같은 글꼴 번호
+    const fontMemo = new Map();
+    const plainFont = (id) => {
+      if (fontMemo.has(id)) return fontMemo.get(id);
+      let out = id;
+      const block = /<((?:\w+:)?)fonts\b[^>]*>([\s\S]*?)<\/(?:\w+:)?fonts>/.exec(stylesXml);
+      if (block && !/AlternateContent/.test(block[2])) {
+        const p = block[1], fonts = block[2].match(new RegExp(`<${p}font\\b(?:[^>]*\\/>|[^>]*>[\\s\\S]*?<\\/${p}font>)`, "g")) || [];
+        const black = (t) => /\stheme="1"/.test(t) || /\srgb="FF000000"/i.test(t) || /\sindexed="(8|64)"/.test(t) || /\sauto="1"/.test(t);
+        const made = (fonts[id] || "").replace(new RegExp(`<${p}color\\b[^>]*\\/>`, "g"), (t) => (black(t) ? t : "")).replace(new RegExp(`<${p}i\\s*\\/>`, "g"), "");
+        if (fonts[id] && made !== fonts[id]) {
+          const at = block.index + block[0].lastIndexOf("</");
+          stylesXml = stylesXml.slice(0, at) + made + stylesXml.slice(at);
+          stylesXml = stylesXml.replace(/(<(?:\w+:)?fonts\b[^>]*?\scount=")\d+(")/, `$1${fonts.length + 1}$2`);
+          out = fonts.length;
+        }
+      }
+      fontMemo.set(id, out);
+      return out;
+    };
+    // 서식 번호 → 바탕색·글자색만 뺀 같은 서식 번호 (styles.xml에 새로 추가)
     let stylesChanged = false;
     const plainMemo = new Map();
     const plain = (s) => {
@@ -298,9 +319,12 @@
       if (block && !/AlternateContent/.test(block[2])) { // 한컴식 두 벌 서식은 번호가 어긋날 수 있어 건드리지 않는다
         const xfs = block[2].match(new RegExp(`<${block[1]}xf\\b[^>]*?(?:\\/>|>[\\s\\S]*?<\\/${block[1]}xf>)`, "g")) || [];
         const xf = xfs[+s];
-        if (xf && +(attr(/^<[^>]*>/.exec(xf)[0], "fillId") || 0) > 1) {
-          const made = xf.replace(/^<[^>]*>/, (t) => setAttr(setAttr(t, "fillId", 0), "applyFill", 0));
-          const at = block.index + block[0].lastIndexOf("</");
+        const head = xf && /^<[^>]*>/.exec(xf)[0];
+        if (xf && (+(attr(head, "fillId") || 0) > 1 || plainFont(+(attr(head, "fontId") || 0)) !== +(attr(head, "fontId") || 0))) {
+          const font = plainFont(+(attr(/^<[^>]*>/.exec(xf)[0], "fontId") || 0));
+          const made = xf.replace(/^<[^>]*>/, (t) => setAttr(setAttr(setAttr(t, "fillId", 0), "applyFill", 0), "fontId", font));
+          const now = /<((?:\w+:)?)cellXfs\b[^>]*>[\s\S]*?<\/(?:\w+:)?cellXfs>/.exec(stylesXml); // 글꼴을 더하면 자리가 밀리므로 다시 찾는다
+          const at = now.index + now[0].lastIndexOf("</");
           stylesXml = stylesXml.slice(0, at) + made + stylesXml.slice(at);
           stylesXml = stylesXml.replace(/(<(?:\w+:)?cellXfs\b[^>]*?\scount=")\d+(")/, `$1${xfs.length + 1}$2`);
           out = String(xfs.length);
@@ -315,18 +339,21 @@
     const fillFrom = (row) => { const m = styleOf(row); for (const c in m) if (baseStyle[c] == null) baseStyle[c] = m[c]; };
     fillFrom(dataRow);
     for (let r = D; r <= E; r++) fillFrom(byR.get(r));
+    // 예시 줄 서식을 빌리되, 예시라고 칠해 둔 바탕색·글자색은 빼고 쓴다
+    const borrow = () => {
+      const borrowed = styleOf(lastSample);
+      for (const c in borrowed) if (baseStyle[c] == null) baseStyle[c] = plain(borrowed[c]);
+    };
+    // 데이터 줄이 하나도 없는 양식은 예시 줄이 곧 채워 넣을 줄이다: 테두리·표시 형식을 예시 줄에서
+    if (!dataRow) borrow();
     // 데이터 줄에 칸 자체가 없는 열은 열의 기본 서식(<col style>)을 따른다
     for (const m of head.matchAll(new RegExp(`<${P}col\\b[^>]*>`, "g"))) {
       const cs = attr(m[0], "style");
       if (cs == null) continue;
       for (let c = Math.max(first, +attr(m[0], "min") - 1); c <= Math.min(last, +attr(m[0], "max") - 1); c++) if (baseStyle[c] == null) baseStyle[c] = cs;
     }
-    // 그래도 없으면 예시 줄 서식을 빌리되, 예시라고 칠해 둔 바탕색은 빼고 쓴다
-    if (lastSample) {
-      const borrowed = styleOf(lastSample);
-      for (const c in borrowed) if (baseStyle[c] == null) baseStyle[c] = plain(borrowed[c]);
-      if (stylesChanged) zip.file("xl/styles.xml", stylesXml);
-    }
+    borrow(); // 그래도 없으면
+    if (stylesChanged) zip.file("xl/styles.xml", stylesXml);
 
     const out = [];
     // 1) 데이터 위쪽 줄: 수식만 밀기
@@ -457,7 +484,7 @@
       return b == null ? ma[1] + s : `${ma[1]}${s}:${mb[1]}${e}`;
     }
     const range = (ref) => ref.split(/\s+/).map(part).filter(Boolean).join(" ");
-    const REF = /(^|[^A-Za-z0-9_!$.'\]])(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?)(?![\w(!])/g;
+    const REF = /(^|[^A-Za-z0-9_!$.'\]:])(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?)(?![\w(!])/g;
     const formulaXml = (f, fn) => {
       const a = xmlUnesc(f);
       const b = a.split('"').map((seg, i) => (i % 2 ? seg : seg.replace(REF, (m, pre, ref) => pre + (fn || ((x) => part(x) || "#REF!"))(ref)))).join('"');

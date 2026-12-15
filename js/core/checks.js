@@ -93,6 +93,11 @@
         if (m.size < 2) continue;
         const parts = [...m.entries()].sort((a, b) => b[1] - a[1]).map(([v, n]) => `"${v}" ${n}건`);
         const variants = [...m.keys()];
+        // "2025.04.01"과 "2025-04-01"은 같은 날짜를 다르게 보여 줄 뿐이다
+        if (dc.date) {
+          const days = variants.map(parseDateRange);
+          if (days.every((d) => d && d.start === days[0].start && d.end === days[0].end)) continue;
+        }
         const vset = new Set(variants);
         const affected = rows.filter((r) => vset.has(val(r, dc.col)));
         issues.push({

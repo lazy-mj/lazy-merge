@@ -3,6 +3,7 @@
 // 시트가 여러 개인 파일: 양식의 어느 시트에 제출 파일의 어느 시트를 모을지 정한다.
 //  - 시트마다 표가 다르면(인력 / 장비) 열 이름이 맞는 시트끼리
 //  - 표는 같은데 시트 이름이 파일마다 되풀이되면(1월 / 2월) 이름이 같은 시트끼리
+//  - 제목 행은 같아도 표 위의 제목이 다르면(정규직 신청서 / 계약직 신청서) 다른 양식이니 따로
 //  - 표가 같고 이름이 제각각이면(1팀 / 2팀 / 제출) 모두 한 시트로
 //  - 작성안내처럼 모든 파일이 똑같은 시트는 건드리지 않는다
 // ============================================================
@@ -26,17 +27,27 @@
     const others = files.filter((_, i) => i !== baseIndex);
     const groups = new Map();
     for (const t of targets) {
-      t.sig = t.tpl.cols.map((c) => c.label).join("\u0001");
+      t.sig = L.tableKey(t.tpl);
       if (!groups.has(t.sig)) groups.set(t.sig, []);
       groups.get(t.sig).push(t);
     }
     const folded = [];
     for (const list of groups.values()) {
       if (list.length < 2) continue;
-      const shared = list.filter((t) => others.filter((f) => f.book.sheets.some((s) => !s.hidden && nameKey(s.name) === nameKey(t.sheet.name))).length >= Math.max(1, others.length / 2));
-      if (shared.length >= 2) { list.forEach((t) => (t.byName = true)); continue; }
-      const keep = list.find((t) => t.sheet === main.sheet) || list[0];
-      for (const t of list) if (t !== keep) { folded.push(t); targets.splice(targets.indexOf(t), 1); }
+      const uses = (f, t) => f.book.sheets.some((s) => !s.hidden && nameKey(s.name) === nameKey(t.sheet.name));
+      for (const t of list) {
+        t.title = L.titleOf(t.sheet, t.tpl.headerRow);
+        t.shared = others.some((f) => uses(f, t));
+      }
+      // 다른 파일의 절반 이상이 이 중 어떤 시트 이름을 그대로 쓰면, 시트 이름은 양식이 정해 준 것이다
+      const named = others.filter((f) => list.some((t) => uses(f, t))).length >= Math.max(1, others.length / 2);
+      const keeps = [];
+      for (const t of [...list].sort((a, b) => b.shared - a.shared || (b.sheet === main.sheet) - (a.sheet === main.sheet))) {
+        // 남길 시트: 이름을 같이 쓰거나, 제목이 다르거나, 사본("수요조사(추가)")이 아닌 것
+        const home = keeps.find((k) => !named || (!t.shared && k.title === t.title && nameKey(t.sheet.name).startsWith(nameKey(k.sheet.name))));
+        if (home) { t.into = home; folded.push(t); targets.splice(targets.indexOf(t), 1); } else keeps.push(t);
+      }
+      if (keeps.length > 1) keeps.forEach((t) => (t.byName = true));
     }
 
     // 파일마다 시트를 짝짓는다
@@ -50,11 +61,12 @@
             const own = fi === baseIndex && t.sheet === sh;
             const m = L.matchSheet(sh, t.tpl);
             if (!m) continue;
+            if (t.byName && folded.some((x) => x.sheet === sh && x.into !== t)) continue;
             const n = Object.keys(m.map).length, all = t.tpl.cols.length;
             if (n < Math.max(2, Math.ceil(all * 0.5))) continue;
             const sameName = nameKey(sh.name) === nameKey(t.sheet.name);
             const v = (own ? 10 : 0) + n / all - (0.3 * m.extra.length) / Math.max(1, m.labels.length) + (sameName ? 0.4 : 0);
-            if (!best || v > best.v) best = { sh, t, v, ratio: n / all, sameName: sameName || own };
+            if (!best || v > best.v) best = { sh, t, v, ratio: n / all, sameName: sameName || own, title: L.titleOf(sh, m.headerRow) };
           }
           if (best) pairs.push(best);
           else if (!sh.hidden) orphans.push(sh);
@@ -79,13 +91,23 @@
       for (const t of targets) {
         const mine = pairs.filter((p) => p.t === t).sort((a, b) => b.v - a.v);
         if (t.byName) { mine.filter((p) => p.sameName).forEach((p) => take(p, t)); continue; }
-        mine.forEach((p, i) => (i === 0 || p.ratio >= 0.8 ? take(p, t) : leave(p)));
+        // 이름이 같은 시트가 따로 있는데 제목까지 다르면, 양식 파일에 없는 다른 양식이다
+        const home = mine.find((p) => p.sameName);
+        mine.forEach((p, i) => (i === 0 || (p.ratio >= 0.8 && !(home && !p.sameName && p.title && home.title && p.title !== home.title)) ? take(p, t) : leave(p)));
       }
       // 이름으로 나눈 시트에서 이름이 안 맞은 것: 남은 시트와 남은 자리가 하나씩이면 이름만 바꾼 것으로 본다
       for (const list of groups.values()) {
-        if (!list[0].byName) continue;
-        const rest = pairs.filter((p) => list.includes(p.t) && !p.sameName);
-        const empty = list.filter((t) => !t.units.some((u) => u.fi === fi));
+        if (!list.some((t) => t.byName)) continue;
+        let rest = pairs.filter((p) => list.includes(p.t) && !p.sameName);
+        // 제목이 같은 시트가 하나뿐이거나, 어느 시트의 사본이면 그 시트로
+        rest = rest.filter((p) => {
+          const same = list.filter((t) => t.byName && t.title === p.title);
+          const own = folded.find((t) => t.sheet === p.sh && list.includes(t));
+          const to = own ? own.into : p.title && same.length === 1 ? same[0] : same.find((t) => nameKey(p.sh.name).startsWith(nameKey(t.sheet.name)) && t.units.some((u) => u.fi === fi));
+          if (to) take(p, to);
+          return !to;
+        });
+        const empty = list.filter((t) => t.byName && !t.units.some((u) => u.fi === fi));
         if (rest.length === 1 && empty.length === 1) take(rest[0], empty[0]);
         else rest.forEach(leave);
       }
@@ -95,7 +117,8 @@
     const sigOf = (u) => u.res.rows.map((r) => Object.keys(r.cells).map((c) => `${c}=${r.cells[c].v}`).join("\u0002")).join("\u0001");
     const isSame = (t) => new Set(t.units.map((u) => u.fi)).size >= 2 && new Set(t.units.map(sigOf)).size === 1;
     const alive = targets.filter((t) => t.units.some((u) => u.fi !== baseIndex) && t.units.some((u) => u.res.rows.length) && !isSame(t));
-    let used = alive;
+    // 제목 행이 같은 형제 시트를 취합하면, 양식 파일에만 있는 시트도 같이 (한 사람만 낸 시트가 빠지지 않게)
+    let used = targets.filter((t) => alive.includes(t) || (t.byName && !isSame(t) && alive.some((a) => a.sig === t.sig)));
     if (!alive.some((t) => t.sheet === main.sheet)) {
       const mt = targets.find((t) => t.sheet === main.sheet);
       if (!alive.length) used = [mt]; // 모을 시트를 못 찾으면 예전처럼 가장 큰 표 하나

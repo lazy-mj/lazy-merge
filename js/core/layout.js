@@ -81,8 +81,15 @@
     return best;
   }
 
+  // 칸마다 "예) 8000", "○ 예) 분산형 …"처럼 적어 둔 예시
+  const EXAMPLE_PREFIX = /^[\s○ㅇ●•·*\-]*예\s*[)）]/;
+  const isExampleCell = (c) => isText(c) && EXAMPLE_PREFIX.test(T.cellText(c));
+
   function isSampleRow(row, seqCol) {
     if (!row) return false;
+    // "예)" 칸이 3개 이상이고 채운 칸의 40% 이상이면 손대지 않은 예시 줄. 한두 칸만 남은 것은 고쳐 쓰다 만 응답이다
+    const ex = row.filter(isExampleCell).length;
+    if (ex >= 3 && ex >= row.filter((c) => T.cellText(c)).length * 0.4) return true;
     const first = row.find((c) => c && T.cellText(c) !== "");
     const seq = seqCol >= 0 ? T.cellText(row[seqCol]) : "";
     if (SAMPLE_MARK.test(seq) || (first && SAMPLE_MARK.test(T.cellText(first)) && T.cellText(first).length <= 12)) return true;
@@ -93,6 +100,18 @@
   // 헤더 바로 아래에 이어지는 줄에만 쓴다 (데이터 한가운데의 "샘플 …" 같은 값과 헷갈리지 않게)
   function isGuideRow(row, seqCol) {
     return isSampleRow(row, seqCol) || !!row && row.some((c) => isText(c) && GUIDE_MARK.test(T.cellText(c)));
+  }
+
+  // 같은 표인지: 열 이름을 공백·줄바꿈·괄호 설명은 무시하고 이어 붙인 것
+  const tableKey = (tpl) => tpl.cols.map((c) => T.headerFirstLine(c.label)).join("\u0001");
+
+  // 표 위에 적힌 제목. 제목 행이 똑같은 시트들이 서로 다른 양식인지 가를 때 쓴다
+  function titleOf(sheet, headerRow) {
+    for (let r = 0; r < headerRow; r++) {
+      const t = (sheet.grid[r] || []).map(T.cellText).find(Boolean);
+      if (t) return t.replace(/\s+/g, "");
+    }
+    return "";
   }
 
   // 표가 끝나는 줄: 첫 글자 칸이 "합계/소계/계" 이거나 "※"로 시작하는 안내문
@@ -176,5 +195,5 @@
     return { map, score };
   }
 
-  g.MergeLayout = { analyzeTemplate, matchSheet, isSampleRow, isGuideRow, isFooterRow, headerAt };
+  g.MergeLayout = { analyzeTemplate, matchSheet, tableKey, titleOf, isExampleCell, isSampleRow, isGuideRow, isFooterRow, headerAt };
 })(typeof window !== "undefined" ? window : globalThis);

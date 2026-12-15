@@ -252,6 +252,28 @@ const tplStyle = (r, c) => (r === 1 ? 1 : r === 4 ? 2 : r >= 5 ? 3 : 0);
     const forced = MergeCore.run(noBlank, 2);
     ok(forced.issues.filter((i) => i.kind === "other-sheet" && /"장비" 시트/.test(i.msg)).length === 2, "시트가 모자란 파일을 양식으로 골라도, 빠진 시트를 알려줌");
 
+    // 제목 행은 같고 제목만 다른 신청서들: 시트마다 따로, 시트를 다 갖춘 파일을 양식으로, "예)" 줄은 빼고
+    {
+      const F = ["구분", "부서", "성명", "시작일", "근무\n시간", "비고"];
+      const ex = (k) => [k, "예) ○○부", "예) 홍길동", "예) 2026-01-01", "예) 8", null];
+      const page = (k, rows, f) => [`${k} 신청서`, [[`2026년 ${k} 채용 신청서`], ["※ 유의사항"], [], f || F, ...rows]];
+      const code = ["(참고)코드", [["대분류", "중분류", "소분류"], ["1", "1-1", "1-1-1"], ["2", "2-1", "2-1-1"]]];
+      const fsF = [
+        mk("가.xlsx", [page("정규직", [["정규직", "1팀", "가", "2026-02-01", 8, null]]), code]),
+        mk("나.xlsx", [page("계약직", [["계약직", "2팀", "나", "예) 2026-03-01", 8, null], ["계약직", "2팀", "다", "2026-03-01", 8, null]]), page("정규직", [ex("정규직"), ex("정규직"), ex("정규직")]), page("인턴", [ex("인턴"), ex("인턴")], F.map((x) => x.replace("\n", ""))), code]),
+        mk("다.xlsx", [page("정규직", [["정규직", "3팀", "라", "2026-02-01", 8, null]])]),
+      ];
+      const fb = MergeCore.pickBase(fsF), Q = MergeCore.run(fsF, fb);
+      ok(fsF[fb].name === "나.xlsx" && Q.parts.map((p) => p.sheetName + p.rows.length).join() === "계약직 신청서2,정규직 신청서2,인턴 신청서0", `제목만 다른 신청서 시트는 섞지 않고 따로 (${fsF[fb].name}: ${Q.parts.map((p) => p.sheetName + p.rows.length)})`);
+      ok(Q.issues.map((i) => i.kind).join() === "leftover" && Q.issues[0].srcRow === 5, `"예)"가 남은 칸만 알리고 없는 시트·빈 파일 알림은 없음 (${Q.issues.map((i) => i.kind)})`);
+      const q = XLSX.read(await MergeCore.write(fsF[fb].data, Q), { type: "array" }).Sheets;
+      ok(q["정규직 신청서"].C5.v === "가" && q["정규직 신청서"].C6.v === "라" && !q["정규직 신청서"].C7 && !q["인턴 신청서"].C5 && q["(참고)코드"].C3.v === "2-1-1", "취합본에 예시 줄이 남지 않고 시트마다 제자리에");
+      const alone = MergeCore.run(fsF, 0);
+      ok(alone.total === 2 && alone.issues.some((i) => i.kind === "other-sheet" && /계약직 신청서/.test(i.msg)), "정규직만 있는 파일을 양식으로 골라도 계약직을 섞지 않고 알려줌");
+      const sh = MergeWriter.makeShifter(5, 6, 3, 10);
+      ok(sh.formula("'(참고)코드'!$A$4:$A$29") === "'(참고)코드'!$A$4:$A$29" && sh.formula("SUM(A5:A6)+A9") === "SUM(A5:A10)+A12", "다른 시트를 가리키는 드롭다운 범위는 밀지 않음");
+    }
+
     const mon = (n, a, b) => mk(n, [["1월", [H, a]], ["2월", [H, b]]]);
     const ms = [mon("가.xlsx", ["가", "1팀", "미국", "1월"], ["가", "1팀", "미국", "2월"]), mon("나.xlsx", ["나", "2팀", "일본", "1월"], ["나", "2팀", "일본", "2월"]), mk("다.xlsx", [["1월", [H, ["다", "3팀", "독일", "1월"]]], ["2월(수정)", [H, ["다", "3팀", "독일", "2월"]]]])];
     const M = MergeCore.run(ms, 0);
@@ -358,6 +380,21 @@ const tplStyle = (r, c) => (r === 1 ? 1 : r === 4 ? 2 : r >= 5 ? 3 : 0);
       const set = [{ name: "양식.xlsx", data: d, book: MergeGrid.readBook(d) }, ...fs3.slice(1)];
       const gx = await (await JSZip.loadAsync(await MergeCore.write(d, MergeCore.run(set, 0)))).file(p).async("string");
       ok(/<c r="I5" s="3"/.test(gx) && /<c r="F3" s="3"/.test(gx), "데이터 줄에 칸이 없는 열은 열 기본 서식을 따름");
+    }
+
+    {
+      // 예시 줄만 있는 양식: 예시 줄에만 걸린 드롭다운이 응답 줄로 이어지고, 응답이 없어도 빈 줄 하나와 함께 남는다
+      const d = await makeXlsx({ rows: [["구분", "부서", "성명", "인원"], ["신청", "예) 가부", "예) 홍길동", "예) 1"], ["신청", "예) 가부", "예) 홍길동", "예) 1"]], styleOf: (r) => (r === 1 ? 2 : 1) });
+      const z = await JSZip.loadAsync(d), p = "xl/worksheets/sheet1.xml";
+      z.file(p, (await z.file(p).async("string")).replace("<pageSetup", '<dataValidations count="1"><dataValidation type="list" sqref="B2:B3"><formula1>"가부,나부"</formula1></dataValidation></dataValidations><pageSetup'));
+      const form = await z.generateAsync({ type: "uint8array" });
+      const tpl = MergeLayout.analyzeTemplate(MergeGrid.readBook(form).sheets[0]);
+      ok(tpl.exampleRows.join() === "1,2", "칸마다 \"예)\"가 붙은 줄은 예시로 봄");
+      for (const n of [0, 4]) {
+        const rows = Array.from({ length: n }, (_, i) => ({ cells: { 0: { v: "신청", t: "s" }, 2: { v: "이름" + i, t: "s" } } }));
+        const x = await (await JSZip.loadAsync(await MergeCore.write(form, { parts: [{ sheetName: "Sheet1", tpl, rows }], folded: [] }))).file(p).async("string");
+        ok(x.includes(n ? 'sqref="B2:B5"' : 'sqref="B2:B2"') && !/예\)/.test(x), `예시 줄만 있는 양식에 ${n}줄: 드롭다운 유지`);
+      }
     }
 
     // 이름도 번호도 없는 설문: 여러 사람이 똑같이 답해도 한 사람으로 합치면 안 된다

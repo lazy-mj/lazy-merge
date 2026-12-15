@@ -157,9 +157,11 @@
     "no-key": "넣지 못한 줄",
     "same-key": "구분이 안 되는 줄",
     "error-value": "엑셀 오류 값",
+    leftover: "예시 글자가 남은 칸",
   };
 
   const KIND_DESC = {
+    leftover: "\"예)\"로 시작하는 칸이에요. 예시를 지우지 않았거나 고쳐 쓰면서 \"예)\"만 남은 것일 수 있어요.",
     duplicate: "서로 다른 사람이 똑같이 적은 것이면 그대로 두세요. 취합본에는 모두 들어가 있어요.",
   };
 
@@ -174,7 +176,7 @@
   // 앞에 숫자만 두면 순서처럼 보여서, 이름 뒤에 단위까지 붙인다: "중복 줄 12줄", "빈 칸 3칸"
   function countText(k, list) {
     if (k === "duplicate") return `${list.reduce((n, i) => n + i.items.length, 0)}줄`;
-    const unit = { error: "개", "other-sheet": "개", "missing-sheet": "개", blank: "칸", conflict: "칸", changed: "칸", "error-value": "칸", "no-key": "줄", "new-row": "줄" }[k] || "건";
+    const unit = { error: "개", "other-sheet": "개", "missing-sheet": "개", blank: "칸", conflict: "칸", changed: "칸", "error-value": "칸", leftover: "칸", "no-key": "줄", "new-row": "줄" }[k] || "건";
     return `${list.length}${unit}`;
   }
   // 소제목이 있는 것(중복 묶음, 같은 열의 빈 칸)은 소제목 아래에 나열한다
@@ -245,7 +247,7 @@
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(i);
     }
-    const order = ["error", "other-sheet", "missing-sheet", "conflict", "no-key", "new-row", "missing-col", "extra-col", "error-value", "out-of-period", "date-format", "variant", "duplicate", "changed", "same-key", "blank", "renamed-col", "no-rows"];
+    const order = ["error", "other-sheet", "missing-sheet", "conflict", "no-key", "new-row", "missing-col", "extra-col", "error-value", "leftover", "out-of-period", "date-format", "variant", "duplicate", "changed", "same-key", "blank", "renamed-col", "no-rows"];
     const keys = [...groups.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b));
     $("#issueArea").innerHTML = issues.length
       ? `<div class="card-head check-head"><h2><span class="step-badge"><svg class="icon-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v4"/><path d="M11 15h.01"/></svg></span>확인해 보세요</h2><p class="desc">중복되거나 비어 있는 칸처럼 잘못 적었을 수 있는 항목이에요. 맞는지 확인하고, 틀린 곳은 취합본에서 고치거나 원본을 고쳐 다시 넣어 주세요.</p></div><div class="iss-box">` +
