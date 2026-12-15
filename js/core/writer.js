@@ -237,9 +237,11 @@
     // 2) 데이터 줄 다시 쓰기
     for (let i = 0; i < total; i++) {
       const rn = D + i;
-      const orig = rn <= E ? byR.get(rn) : null;
-      const model = baseRow || orig;
-      const st = { ...styleOf(orig), ...baseStyle };
+      // 포갠 목록(overlay.js)은 틀에 있던 그 줄의 서식을 그대로 쓴다
+      const own = i < N && rows[i].baseRow ? byR.get(rows[i].baseRow) : null;
+      const orig = own || (rn <= E ? byR.get(rn) : null);
+      const model = own || baseRow || orig;
+      const st = own ? { ...baseStyle, ...styleOf(own) } : { ...styleOf(orig), ...baseStyle };
       const keep = orig ? splitCells(orig.xml, P).filter((c) => c.c < first || c.c > last) : [];
       const origSeqHasValue = orig ? splitCells(orig.xml, P).some((c) => c.c === seqCol && c.hasValue) : false;
       const cells = [];
@@ -247,7 +249,8 @@
         const ref = idxToCol(c) + rn;
         let value = null;
         if (c === seqCol) {
-          if (i < N || origSeqHasValue) value = { v: i + 1, t: "n" };
+          if (i < N && rows[i].seq && rows[i].shared) value = rows[i].seq; // 포갠 목록은 원래 번호 그대로
+          else if (i < N || origSeqHasValue) value = { v: i + 1, t: "n" };
         } else if (i < N) {
           value = rows[i].cells[c] || null;
           // 날짜: 양식 칸이 날짜 서식이면 숫자 그대로, 아니면 "2025.11.27" 글자로
@@ -259,7 +262,8 @@
       for (const k of keep) cells.push({ c: k.c, xml: k.xml.replace(/(\sr=")([A-Z]{1,3})\d+(")/, `$1$2${rn}$3`) });
       cells.sort((a, b) => a.c - b.c);
       let open = model ? model.open.replace(/\/>$/, ">") : `<${P}row>`;
-      open = dropAttr(setAttr(open, "r", rn), "spans");
+      // 틀을 필터 걸린 채 저장했으면 숨은 줄이 있다. 취합본은 모든 줄을 보이게
+      open = dropAttr(dropAttr(setAttr(open, "r", rn), "spans"), "hidden");
       if (i < N) {
         // 줄 높이: 제출 파일에서 그 줄에 정해 둔 높이를 그대로. 없으면 고정하지 않아 엑셀이 내용에 맞춘다
         // (틀 첫 줄 높이 하나로 모든 줄을 고정하면 긴 내용은 잘리고 짧은 줄은 휑해진다)
@@ -286,6 +290,10 @@
       s.replace(/(\s(?:ref|sqref)=")([^"]+)(")/g, (m, a, ref, b) => a + sh.range(ref) + b)
         .replace(/(<(?:\w+:)?sqref>)([^<]+)(<\/(?:\w+:)?sqref>)/g, (m, a, ref, b) => a + sh.range(ref) + b)
         .replace(/(<(?:\w+:)?(?:formula\d?|f)>)([\s\S]*?)(<\/(?:\w+:)?(?:formula\d?|f)>)/g, (m, a, f, b) => a + xmlEsc(sh.formula(xmlUnesc(f))) + b);
+    // 틀에 걸려 있던 필터 조건은 풀고(필터 단추는 남김) 전체를 보여준다
+    const clearFilter = (s) => s.replace(new RegExp(`(<${P}autoFilter\\b[^>]*?)(?<!\\/)>[\\s\\S]*?<\\/${P}autoFilter>`, "g"), "$1/>");
+    before = before.replace(/\sfilterMode="[^"]*"/, "");
+    rest = clearFilter(rest);
     before = fix(before);
     rest = fix(rest);
     // 데이터 첫 줄 안의 병합(예: 한 줄에서 L:M 병합)은 늘어난 줄에도 똑같이

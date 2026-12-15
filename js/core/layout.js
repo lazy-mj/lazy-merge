@@ -11,6 +11,8 @@
 
   const SAMPLE_MARK = /(샘플|예시|sample|example|작성\s*예|기재\s*예)/i;
   const PLACEHOLDER = /^(o{2,}|x{2,}|0{3,}|ㅇ{2,}|○{2,}|홍길동)$/i;
+  // "[작성 방법 안내]", "작성 방법 안내 ▶", "Sample 작성 예시 ▶" 처럼 헤더 바로 아래에 붙는 안내 줄
+  const GUIDE_MARK = /^[\s\[(<【※*▶►◀●■]*(?:(?:sample|샘플|예시)\s*)?(?:(?:작성|기재|입력)\s*(?:방법|요령|예시|예|안내)(?![가-힣])|(?:sample|샘플|예시)\s*[\])>】▶►:]*\s*$)/i;
   const FOOTER_MARK = /^(합계|소계|총계|계|total|sum)$/i;
 
   const isText = (cell) => cell && cell.t === "s" && String(cell.v).trim() !== "";
@@ -68,8 +70,11 @@
   function findTemplateHeader(sheet) {
     let best = null;
     for (let r = 0; r < Math.min(sheet.grid.length, 40); r++) {
-      const n = (sheet.grid[r] || []).filter(isText).length;
-      if (n < 3) continue;
+      const row = sheet.grid[r] || [];
+      const n = row.filter(isText).length;
+      // 윗줄에 묶음 제목만 2개 있는 2줄 헤더("대여 상태", "반출 이력")도 헤더 후보
+      const bands = n < 3 ? (sheet.merges || []).filter((m) => m.s.r === r && m.e.r === r && m.e.c > m.s.c && isText(row[m.s.c])).length : 0;
+      if (n < 3 && bands < 2) continue;
       const h = headerAt(sheet, r);
       if (!best || h.labels.length > best.h.labels.length) best = { r, h };
     }
@@ -83,6 +88,11 @@
     if (SAMPLE_MARK.test(seq) || (first && SAMPLE_MARK.test(T.cellText(first)) && T.cellText(first).length <= 12)) return true;
     // oooo, OOOO, 홍길동 같은 자리채움 글자가 2칸 이상
     return row.filter((c) => PLACEHOLDER.test(T.cellText(c))).length >= 2;
+  }
+
+  // 헤더 바로 아래에 이어지는 줄에만 쓴다 (데이터 한가운데의 "샘플 …" 같은 값과 헷갈리지 않게)
+  function isGuideRow(row, seqCol) {
+    return isSampleRow(row, seqCol) || !!row && row.some((c) => isText(c) && GUIDE_MARK.test(T.cellText(c)));
   }
 
   // 표가 끝나는 줄: 첫 글자 칸이 "합계/소계/계" 이거나 "※"로 시작하는 안내문
@@ -106,7 +116,7 @@
     // 헤더 바로 아래 샘플·예시 줄(들)
     const sampleRows = [];
     let r = headerRow + headerRows;
-    while (r < grid.length && isSampleRow(grid[r], seqCol)) { sampleRows.push(r); r++; }
+    while (r < grid.length && isGuideRow(grid[r], seqCol)) { sampleRows.push(r); r++; }
     const dataStart = r;
 
     let footerRow = -1;
@@ -151,5 +161,5 @@
     return { map, score };
   }
 
-  g.MergeLayout = { analyzeTemplate, matchSheet, isSampleRow, isFooterRow, headerAt };
+  g.MergeLayout = { analyzeTemplate, matchSheet, isSampleRow, isGuideRow, isFooterRow, headerAt };
 })(typeof window !== "undefined" ? window : globalThis);

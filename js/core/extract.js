@@ -81,6 +81,7 @@
     const dataCols = tpl.cols.filter((c) => !c.seq);
     const extraFilled = new Map(); // 양식에 없는 열에 값이 있으면 빠진다는 경고
 
+    let top = true; // 아직 헤더 바로 아래(안내·샘플 줄이 이어지는 곳)인지
     let gap = 0; // 연달아 나온 빈 줄 수
     for (let r = m.headerRow + m.headerRows; r < sh.grid.length; r++) {
       const row = sh.grid[r];
@@ -91,7 +92,10 @@
       }
       gap = 0;
       if (L.isFooterRow(row)) { res.skipped.footer++; break; } // 표 아래 합계·안내문부터는 읽지 않음
-      if (L.isSampleRow(row, srcSeq == null ? -1 : srcSeq)) { res.skipped.sample++; continue; }
+      const seqAt = srcSeq == null ? -1 : srcSeq;
+      if (top && L.isGuideRow(row, seqAt)) { res.skipped.sample++; continue; }
+      top = false;
+      if (L.isSampleRow(row, seqAt)) { res.skipped.sample++; continue; }
       const cells = {};
       let filled = 0;
       for (const tc of dataCols) {
@@ -105,7 +109,7 @@
       for (const ex of m.extra) {
         if (T.cellText(row[ex.col])) extraFilled.set(ex.label, (extraFilled.get(ex.label) || 0) + 1);
       }
-      res.rows.push({ file: fileName, srcRow: r + 1, cells, height: (sh.heights && sh.heights[r]) || null });
+      res.rows.push({ file: fileName, srcRow: r + 1, cells, seq: seqAt >= 0 ? convertCell(row[seqAt]).out : null, height: (sh.heights && sh.heights[r]) || null });
     }
 
     for (const [label, n] of extraFilled) {

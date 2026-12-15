@@ -13,6 +13,7 @@
     baseId: null,
     baseManual: false,
     result: null,
+    mode: "auto", // auto: 같은 목록을 나눠 채운 파일이면 줄끼리 포개기, append: 무조건 이어 붙이기
   };
   let nextId = 1;
 
@@ -74,7 +75,7 @@
     let preview = null;
     if (state.baseId != null) {
       try {
-        preview = MergeCore.run(goods, goods.findIndex((f) => f.id === state.baseId), { checks: false }); // 줄 수만 (검사는 취합할 때)
+        preview = MergeCore.run(goods, goods.findIndex((f) => f.id === state.baseId), { checks: false, mode: state.mode }); // 줄 수만 (검사는 취합할 때)
       } catch (e) { console.error(e); }
     }
     const byName = new Map((preview ? preview.results : []).map((r) => [r.fileName, r]));
@@ -121,7 +122,7 @@
     $("#runBtn .btn-label").textContent = "취합하는 중…";
     await new Promise((r) => setTimeout(r, 30));
     try {
-      state.result = MergeCore.run(goods, goods.findIndex((f) => f.id === state.baseId));
+      state.result = MergeCore.run(goods, goods.findIndex((f) => f.id === state.baseId), { mode: state.mode });
     } catch (e) {
       AppCore.error.show(e.message, "errorArea");
       renderFiles();
@@ -145,6 +146,11 @@
     "extra-col": "양식에 없는 열",
     "renamed-col": "헤더 이름 다름",
     "no-rows": "빈 파일",
+    conflict: "파일끼리 값이 다름",
+    changed: "원래 값을 고친 칸",
+    "new-row": "목록에 없던 줄",
+    "no-key": "넣지 못한 줄",
+    "same-key": "구분이 안 되는 줄",
   };
 
   function renderResult() {
@@ -156,24 +162,30 @@
       `파일 <b>${used.length}</b>개에서 <b>${R.rows.length}</b>줄을 모았어요. 틀: <b>${esc(base.name)}</b> (${esc(R.sheetName)} 시트, 헤더 ${R.tpl.headerRow + 1}행)` +
       (R.period ? ` · 집계 기간 ${esc(R.period.text)}` : "");
 
+    // 같은 목록을 나눠 채운 파일들이면 어떻게 합쳤는지 알리고, 바꿀 수 있게
+    const keyText = R.key ? R.key.map((k) => `"${k}"`).join(" + ") : "";
+    $("#modeArea").innerHTML = !R.key ? "" : R.overlay
+      ? `<div class="mode-note"><p><b>같은 목록을 나눠 채운 파일들로 보여서, 같은 줄끼리 한 줄로 합쳤어요.</b><br>같은 줄인지는 ${esc(keyText)}(으)로 구분했어요.</p><button type="button" class="mode-btn" data-mode="append">합치지 않고 이어 붙이기</button></div>`
+      : `<div class="mode-note"><p><b>모든 줄을 그대로 이어 붙였어요.</b><br>같은 목록을 나눠 채운 파일들로 보여요. 같은 줄이 여러 번 나올 수 있어요.</p><button type="button" class="mode-btn" data-mode="auto">같은 줄끼리 합치기</button></div>`;
+
     // 파일별 요약
-    $("#summaryArea").innerHTML = `<table class="sum-table"><thead><tr><th>파일</th><th>시트</th><th>가져온 줄</th><th>건너뛴 줄</th></tr></thead><tbody>${R.results
-      .map((r) => {
+    $("#summaryArea").innerHTML = `<table class="sum-table"><thead><tr><th>파일</th><th>시트</th><th>${R.overlay ? "읽은 줄" : "가져온 줄"}</th>${R.overlay ? "<th>채운 칸</th>" : ""}<th>건너뛴 줄</th></tr></thead><tbody>${R.results
+      .map((r, ri) => {
         const sk = r.skipped;
         const skipped = [sk.sample && `샘플 ${sk.sample}`, sk.empty && `빈 줄 ${sk.empty}`, sk.footer && `합계·안내 ${sk.footer}`].filter(Boolean).join(", ");
-        return `<tr class="${r.sheet ? "" : "row-err"}"><td>${esc(r.fileName)}</td><td>${esc(r.sheet || "헤더 못 찾음 · 제외")}</td><td class="num">${r.rows.length}</td><td>${esc(skipped || "-")}</td></tr>`;
+        return `<tr class="${r.sheet ? "" : "row-err"}"><td>${esc(r.fileName)}</td><td>${esc(r.sheet || "헤더 못 찾음 · 제외")}</td><td class="num">${r.rows.length}</td>${R.overlay ? `<td class="num">${R.overlay.filled[ri]}</td>` : ""}<td>${esc(skipped || "-")}</td></tr>`;
       })
       .join("")}</tbody></table>`;
 
     // 확인할 것
-    const issues = R.issues.filter((i) => i.level !== "info" || i.kind === "renamed-col" || i.kind === "blank");
+    const issues = R.issues.filter((i) => i.level !== "info" || i.kind === "renamed-col" || ["blank", "changed", "same-key"].includes(i.kind));
     const groups = new Map();
     for (const i of issues) {
       const k = i.kind || i.level;
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(i);
     }
-    const order = ["error", "missing-col", "extra-col", "out-of-period", "date-format", "variant", "duplicate", "blank", "renamed-col", "no-rows"];
+    const order = ["error", "conflict", "no-key", "new-row", "missing-col", "extra-col", "out-of-period", "date-format", "variant", "duplicate", "changed", "same-key", "blank", "renamed-col", "no-rows"];
     const keys = [...groups.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b));
     $("#issueArea").innerHTML = issues.length
       ? `<h3 class="sec-title">확인해 보세요 <span class="cnt">${issues.length}</span></h3><p class="sec-desc">값은 바꾸지 않았어요. 필요하면 원본을 고쳐서 다시 넣거나, 받은 취합본에서 직접 고치세요.</p>` +
@@ -215,7 +227,7 @@
         return `<tr${rm ? ` class="pv-flag" title="${esc(rm)}"` : ""}><td class="pv-src">${esc(row.file)}<small>${row.srcRow}행</small></td>${cols
           .map((c) => {
             const cell = row.cells[c.col];
-            const v = c.seq ? ri + 1 : cell ? (cell.text != null ? cell.text : cell.v) : "";
+            const v = c.seq ? (row.shared && row.seq ? row.seq.v : ri + 1) : cell ? (cell.text != null ? cell.text : cell.v) : "";
             const m = mark.get(`${ri}:${c.col}`);
             return `<td${m ? ` class="pv-mark" title="${esc(m)}"` : ""}>${esc(v)}</td>`;
           })
@@ -258,6 +270,7 @@
     state.files = [];
     state.baseId = null;
     state.baseManual = false;
+    state.mode = "auto";
     state.result = null;
     $("#resultCard").style.display = "none";
     $("#uploadCard").style.display = "block";
@@ -289,6 +302,12 @@
       renderFiles();
     });
     $("#runBtn").addEventListener("click", runMerge);
+    $("#modeArea").addEventListener("click", (e) => {
+      const b = e.target.closest(".mode-btn");
+      if (!b) return;
+      state.mode = b.dataset.mode;
+      runMerge();
+    });
     $("#downloadBtn").addEventListener("click", download);
     $("#resetBtn").addEventListener("click", resetAll);
     AppCore.stepper.set(1);

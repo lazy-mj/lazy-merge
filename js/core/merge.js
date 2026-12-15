@@ -6,7 +6,7 @@
 // ============================================================
 (function (g) {
   "use strict";
-  const L = g.MergeLayout, X = g.MergeExtract, C = g.MergeChecks;
+  const L = g.MergeLayout, X = g.MergeExtract, C = g.MergeChecks, O = g.MergeOverlay;
 
   // 파일 하나에서 틀로 쓸 시트와 구조 (헤더 칸이 가장 많은 시트)
   function analyzeAsBase(book) {
@@ -56,10 +56,26 @@
       const key = { score, rows: own.rows.length, i: c.i };
       if (!best || key.score > best.score + 1e-9 || (Math.abs(key.score - best.score) < 1e-9 && key.rows < best.rows)) best = key;
     }
+    return best.rows ? fullListBase(files, cands, best.i, sigOf) : best.i;
+  }
+
+  // 같은 목록을 나눠 채운 파일들이면, 전체 목록이 다 있는 파일(그중 가장 덜 채운 것 = 원본에 가까운 것)을 틀로
+  function fullListBase(files, cands, i, sigOf) {
+    const me = cands.find((c) => c.i === i);
+    const groups = files.map((f) => X.extractFile(f.name, f.book, me.base.tpl).rows);
+    if (!O.detect(groups, me.base.tpl)) return i;
+    const filled = (rows) => rows.reduce((n, r) => n + Object.keys(r.cells).length, 0);
+    let best = { i, n: groups[i].length, f: filled(groups[i]) };
+    for (const c of cands) {
+      if (sigOf(c) !== sigOf(me)) continue;
+      const n = groups[c.i].length, f = filled(groups[c.i]);
+      if (n > best.n || (n === best.n && f < best.f)) best = { i: c.i, n, f };
+    }
     return best.i;
   }
 
   // files: [{ name, book }], baseIndex → { base, tpl, period, results, rows, issues }
+  // opts.mode: "auto"(같은 목록이면 포개기) | "append"(무조건 이어 붙이기)
   // opts.checks === false 면 확인 검사는 건너뛴다 (파일 목록의 줄 수 미리보기용)
   function run(files, baseIndex, opts) {
     const baseFile = files[baseIndex];
@@ -68,9 +84,16 @@
     const tpl = base.tpl;
     const period = C.findPeriod(base.sheet.grid, tpl.headerRow);
     const results = files.map((f) => X.extractFile(f.name, f === baseFile ? { sheets: [base.sheet] } : f.book, tpl));
-    const rows = [].concat(...results.map((r) => r.rows));
-    const issues = [].concat(...results.map((r) => r.issues), opts && opts.checks === false ? [] : C.run(rows, tpl, period));
-    return { baseIndex, sheetName: base.sheet.name, tpl, period, results, rows, issues };
+    const key = O.detect(results.map((r) => r.rows), tpl);
+    const ov = key && !(opts && opts.mode === "append") ? O.merge(results, baseIndex, tpl, key) : null;
+    const rows = ov ? ov.rows : [].concat(...results.map((r) => r.rows));
+    // 포갠 목록은 원래 있던 빈 칸·비슷한 줄이 많아 "빈 칸"·"중복 줄" 검사는 뺀다
+    const checks = opts && opts.checks === false ? [] : C.run(rows, tpl, period).filter((i) => !ov || (i.kind !== "blank" && i.kind !== "duplicate"));
+    const issues = [].concat(...results.map((r) => r.issues), ov ? ov.issues : [], checks);
+    return {
+      baseIndex, sheetName: base.sheet.name, tpl, period, results, rows, issues,
+      key: key && key.cols.map((c) => tpl.cols.find((x) => x.col === c).short), overlay: ov,
+    };
   }
 
   g.MergeCore = { pickBase, run, analyzeAsBase };

@@ -77,3 +77,8 @@
   .fl-row{grid-template-columns:52px 1fr 28px;}
   .fl-status{grid-column:2 / 3;}
 }
+.mode-note{display:flex; align-items:center; gap:14px; margin:0 0 16px; padding:12px 14px; border:1px solid #C9D8F5; border-radius:12px; background:#F2F6FF;}
+.mode-note p{flex:1; margin:0; font-size:13px; line-height:1.6; color:var(--ink);}
+.mode-btn{flex:none; padding:8px 12px; border:1px solid #B9C9EC; border-radius:10px; background:#fff; font:inherit; font-size:12.5px; font-weight:700; color:var(--ink); cursor:pointer;}
+.mode-btn:hover{background:#E8EFFE;}
+@media (max-width:560px){.mode-note{flex-direction:column; align-items:stretch}}

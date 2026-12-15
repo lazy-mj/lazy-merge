@@ -9,7 +9,7 @@ const root = path.join(__dirname, "..");
 global.XLSX = require(path.join(root, "js/vendor/xlsx.full.min.js"));
 global.JSZip = require(path.join(root, "js/vendor/jszip.min.js"));
 const load = (p) => (0, eval)(fs.readFileSync(path.join(root, p), "utf8"));
-["text", "grid", "layout", "extract", "checks", "writer", "merge"].forEach((m) => load(`js/core/${m}.js`));
+["text", "grid", "layout", "extract", "checks", "writer", "overlay", "merge"].forEach((m) => load(`js/core/${m}.js`));
 
 let fails = 0;
 const ok = (cond, msg) => { console.log((cond ? "  ✓ " : "  ✗ ") + msg); if (!cond) fails++; };
@@ -156,6 +156,57 @@ const tplStyle = (r, c) => (r === 1 ? 1 : r === 4 ? 2 : r >= 5 ? 3 : 0);
   const out3 = await MergeWriter.fillTemplate(books[nb].data, R3.sheetName, R3.tpl, R3.rows.slice(0, 1));
   const ws3 = XLSX.read(out3, { type: "array" }).Sheets["나부서 제출"];
   ok(ws3["C6"].v === "가나다" && !ws3["C7"], `1줄만 남고 원래 둘째 줄은 비워짐 (C6=${ws3["C6"] && ws3["C6"].v})`);
+
+  console.log("같은 목록을 나눠 채운 파일들");
+  {
+    const band = [null, null, null, null, null, null, "(해당시) 대여 상태", null, "(해당시) 반출 이력", null];
+    const head = ["관리번호", "담당자명", "결과물명", "상태", "유형", "관리유형", "대여/양여", "내용", "반출 여부", "내용"];
+    const guide = [null, null, null, "등록완료 외 상태값에 대해 점검", "작성 방법 안내 ▶", "[작성 방법 안내]\n\n관리유형 입력", "[작성 방법 안내]", "- 대여한 경우: 기간", "[작성 방법 안내]", "- 반출일"];
+    const sample = [null, null, null, null, "Sample 작성 예시 ▶", "관리유형1", "대여", "홍길동/ 2026-11-01", "O", "2026-11-30"];
+    const list = Array.from({ length: 40 }, (_, i) => [`P-${1000 + i}`, `담당${i % 4}`, i % 2 ? "최종 보고서" : "프로그램", "등록완료", i % 2 ? "문서" : "프로그램", i % 2 ? "관리유형3" : "-", null, null, null, null]);
+    // 담당자 k만 자기 줄을 채운 파일
+    const fill = (k) => list.map((r, i) => (i % 4 === k ? [...r.slice(0, 5), "관리유형3", "해당 없음", `메모${i}`, "X", `반출${i}`] : r.slice()));
+    const sty = (r) => (r === 2 ? 1 : r === 3 ? 2 : r === 4 || r === 5 ? 1 : r >= 6 ? 3 : 0);
+    const mk = async (name, data) => { const d = await makeXlsx({ rows: [["물품 점검"], band, head, guide, sample, ...data], styleOf: sty, merges: ["G2:H2", "I2:J2"] }); return { name, data: d, book: MergeGrid.readBook(d) }; };
+    const f1 = fill(1); f1[2][5] = "관리유형9"; // 남의 줄을 다르게 고침
+    const f2 = fill(2); f2[2][5] = "관리유형2";
+    const fs4 = [await mk("a.xlsx", fill(0)), await mk("b.xlsx", f1), await mk("c.xlsx", f2), await mk("d.xlsx", fill(3).filter((_, i) => i % 4 === 3)), await mk("e.xlsx", list)];
+    // d는 자기 줄만 남겨서 냄, e는 손대지 않은 원본
+    const bi = MergeCore.pickBase(fs4);
+    const O = MergeCore.run(fs4, bi);
+    ok(O.tpl.headerRows === 2 && O.tpl.sampleRows.length === 2 && O.tpl.dataStart === 5, "묶음 제목 2줄 헤더, 안내·예시 줄은 데이터로 보지 않음");
+    ok(O.overlay && O.key.join() === "관리번호", `관리번호로 같은 줄을 알아봄 (${O.key})`);
+    ok(O.rows.length === 40, `파일 5개를 포개도 40줄 (${O.rows.length})`);
+    const at = (i) => O.rows.find((r) => r.cells[0].v === `P-${1000 + i}`).cells;
+    ok([0, 1, 3, 5, 7, 39].every((i) => at(i)[5].v === "관리유형3" && at(i)[7].v === `메모${i}` && at(i)[9].v === `반출${i}`), "각자 채운 칸이 모두 모임 (이름이 같은 \"내용\" 열 둘도 안 섞임)");
+    ok(O.issues.some((i) => i.kind === "conflict" && /관리유형9/.test(i.msg) && /관리유형2/.test(i.msg)), "서로 다르게 쓴 칸은 알려줌");
+    ok(!O.issues.some((i) => i.kind === "duplicate" || i.kind === "new-row" || i.kind === "no-key"), "중복·새 줄 경고 없음");
+    const ap = MergeCore.run(fs4, bi, { mode: "append" });
+    ok(!ap.overlay && ap.rows.length === 170, `이어 붙이기를 고르면 170줄 그대로 (${ap.rows.length})`);
+
+    // 필터가 걸린 채 저장한 틀: 숨은 줄과 조건을 풀어야 한다
+    const tz = await JSZip.loadAsync(fs4[bi].data);
+    let tx = await tz.file("xl/worksheets/sheet1.xml").async("string");
+    tx = tx.replace(/<row r="(6|8)"/g, '<row r="$1" hidden="1"').replace("</sheetData>", '</sheetData><autoFilter ref="A5:J45"><filterColumn colId="1"><filters><filter val="담당1"/></filters></filterColumn></autoFilter>');
+    tz.file("xl/worksheets/sheet1.xml", tx);
+    const outO = await MergeWriter.fillTemplate(await tz.generateAsync({ type: "uint8array" }), O.sheetName, O.tpl, O.rows);
+    const ox = await (await JSZip.loadAsync(outO)).file("xl/worksheets/sheet1.xml").async("string");
+    ok(!/hidden="1"/.test(ox) && !/filterColumn/.test(ox) && /<autoFilter ref="A5:J45"\/>/.test(ox), "필터로 숨은 줄을 다시 보이게, 필터 단추는 유지");
+    ok(/<c r="E6" s="3"/.test(ox) && /<c r="E4" s="1"/.test(ox), "데이터 줄에 안내 줄 서식이 묻지 않음");
+    const os = XLSX.read(outO, { type: "array" }).Sheets.Sheet1;
+    ok(os.E4.v === "작성 방법 안내 ▶" && os.A6.v === "P-1000" && os.A45.v === "P-1039" && !os.A46, "안내 줄 그대로, 목록 40줄");
+
+    // 관리번호 열이 없으면 여러 열의 조합으로
+    const mk2 = async (name, data) => { const d = await makeXlsx({ rows: [["점검"], head.slice(1, 7), ...data.map((r, i) => r.slice(1, 7))], styleOf: () => 3 }); return { name, data: d, book: MergeGrid.readBook(d) }; };
+    const uniqName = (rows) => rows.map((r, i) => { const x = r.slice(); x[2] = `결과물${Math.floor(i / 4)}`; return x; });
+    const two = [await mk2("x.xlsx", uniqName(fill(0))), await mk2("y.xlsx", uniqName(fill(1))), await mk2("z.xlsx", uniqName(fill(2)))];
+    const T2 = MergeCore.run(two, MergeCore.pickBase(two));
+    const month = async (m) => { const d = await makeXlsx({ rows: [head.slice(0, 5).concat("기관", "팀", "직급", "실적"), ...Array.from({ length: 20 }, (_, i) => [`S${i}`, `이름${i}`, "결과", "등록", "문서", "기관", "팀", "직급", `${m}월 실적 ${i}`])], styleOf: () => 3 }); return { name: m + ".xlsx", data: d, book: MergeGrid.readBook(d) }; };
+    const ms = [await month(1), await month(2)];
+    const M = MergeCore.run(ms, MergeCore.pickBase(ms));
+    ok(!M.overlay && M.rows.length === 40, "같은 사람들의 월별 실적은 포개지 않고 이어 붙임");
+    ok(T2.overlay && T2.rows.length === 40, `번호 열이 없어도 담당자+결과물명으로 알아봄 (${T2.key}, ${T2.rows.length}줄)`);
+  }
 
   console.log(fails ? `\n실패 ${fails}개` : "\n모두 통과");
   process.exit(fails ? 1 : 0);
