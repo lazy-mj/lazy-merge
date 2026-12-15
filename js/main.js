@@ -142,7 +142,7 @@
   const KIND_LABEL = {
     "out-of-period": "집계 기간 밖",
     "date-format": "날짜 형식",
-    variant: "표기 흔들림",
+    variant: "서로 다른 표기",
     duplicate: "중복 줄",
     blank: "빈 칸",
     "missing-col": "없는 열",
@@ -221,7 +221,7 @@
         .join("")}</span>${R.same.length ? `<span class="mode-sub">모든 파일이 똑같아서 그대로 둔 시트: ${esc(R.same.join(", "))}</span>` : ""}</p></div>`;
     }
     if (R.folded.length) $("#modeArea").innerHTML += `<div class="mode-note"><p><b>같은 표가 여러 시트에 나뉘어 있어 "${esc(R.folded[0].into)}" 시트에 모두 모았어요.</b><br><span class="mode-sub">취합본에서 비워 둔 시트: ${esc(R.folded.map((f) => f.sheetName).join(", "))}</span></p></div>`;
-    if (exs.length) $("#modeArea").innerHTML += `<div class="mode-note"><p><b>작성 예시 줄은 빼고 모았어요.</b> 파일 ${exs[0].count}개에 똑같이 들어 있는 줄이에요. 취합본에는 양식에 있던 예시로 한 번만 남아요.<br>${exs
+    if (exs.length) $("#modeArea").innerHTML += `<div class="mode-note"><p><b>작성 예시 줄은 빼고 모았어요.</b> 파일 ${exs[0].count}개에 똑같이 들어 있는 줄이에요. 취합본에는 응답만 들어 있어요.<br>${exs
       .map((x) => `<span class="mode-sub">뺀 줄(${multi && x.sheet ? `${esc(x.sheet)} ` : ""}${x.srcRow}행): ${esc(x.detail.length > 110 ? x.detail.slice(0, 110) + "…" : x.detail)}</span>`)
       .join("<br>")}</p></div>`;
 

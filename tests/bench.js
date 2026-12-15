@@ -22,6 +22,6 @@ const mk = (rows) => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_
   const bi = t("pickBase", () => MergeCore.pickBase(files));
   const R = t("run", () => MergeCore.run(files, bi));
   console.log("rows", R.rows.length, "issues", R.issues.length);
-  await ta("write", () => MergeWriter.fillTemplate(files[bi].data, R.sheetName, R.tpl, R.rows));
+  await ta("write", () => MergeCore.write(files[bi].data, R));
   console.log("heap MB", Math.round(process.memoryUsage().heapUsed / 1e6));
 })();

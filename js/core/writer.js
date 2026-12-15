@@ -152,7 +152,7 @@
 
   // 수식이 있는 셀의 <f> 안만 밀기
   const shiftFormulasIn = (xml, P, sh) =>
-    xml
+    !xml.includes(`<${P}f`) ? xml : xml
       .replace(new RegExp(`(<${P}f(?:\\s[^>]*[^>/])?>)([\\s\\S]*?)(<\\/${P}f>)`, "g"), (m, a, f, b) => a + sh.formulaXml(f) + b) // <f …/> 처럼 스스로 닫힌 태그는 제외
       .replace(new RegExp(`(<${P}f\\b[^>]*\\sref=")([^"]+)(")`, "g"), (m, a, ref, b) => a + sh.range(ref) + b);
 
@@ -163,15 +163,8 @@
     return sh ? shiftFormulasIn(xml, P, sh) : xml;
   }
 
-  // ---------- 본체 ----------
-  // templateData: ArrayBuffer, layout: analyzeTemplate 결과(0부터 센 번호), sheetName,
-  // rows: [{ cells: { [tplCol]: {v,t} } }]
-  async function fillTemplate(templateData, sheetName, layout, rows) {
-    const zip = await JSZip.loadAsync(templateData);
-    const wbXml = await zip.file("xl/workbook.xml").async("string");
-    const relsXml = await zip.file("xl/_rels/workbook.xml.rels").async("string");
-
-    // 시트 이름 → 파일 경로
+  // 시트 이름 → 파일 경로와 순서
+  function findSheet(wbXml, relsXml, sheetName) {
     let rid = null, sheetIndex = -1;
     const sheetTags = wbXml.match(/<(\w+:)?sheet\b[^>]*\/?>/g) || [];
     sheetTags.forEach((t, i) => {
@@ -179,8 +172,60 @@
     });
     if (!rid) throw new Error(`양식에서 시트 "${sheetName}"를 찾지 못했어요.`);
     const relTag = (relsXml.match(/<(\w+:)?Relationship\b[^>]*>/g) || []).find((t) => attr(t, "Id") === rid);
-    let target = attr(relTag, "Target");
-    target = target.startsWith("/") ? target.slice(1) : "xl/" + target.replace(/^\.\//, "");
+    const target = attr(relTag, "Target");
+    return { target: target.startsWith("/") ? target.slice(1) : "xl/" + target.replace(/^\.\//, ""), sheetIndex };
+  }
+
+  // 인쇄 영역·필터 같은 이름 정의 속 참조 밀기
+  function shiftNames(wbXml, sheetName, sheetIndex, sh) {
+    const sheetNameEsc = xmlEsc(sheetName);
+    return wbXml.replace(/(<(\w+:)?definedName\b([^>]*)>)([\s\S]*?)(<\/(\w+:)?definedName>)/g, (m, open, p, attrs, body, close) => {
+      const local = attr(open, "localSheetId");
+      const mine = local != null ? +local === sheetIndex : body.includes(sheetNameEsc + "!") || body.includes(`'${sheetNameEsc}'!`);
+      if (!mine) return m;
+      const fixed = xmlUnesc(body).replace(/((?:'[^']+'|[^\s!,()=]+)!)((?:\$?[A-Z]{1,3}\$?\d+)(?::\$?[A-Z]{1,3}\$?\d+)?)/g, (mm, sn, ref) => sn + (sh.range(ref) || "#REF!"));
+      return open + xmlEsc(fixed) + close;
+    });
+  }
+  const recalcOnLoad = (wbXml) => wbXml.replace(/<(\w+:)?calcPr\b([^>]*)\/>/, (m, p, a) => `<${p || ""}calcPr${dropAttr(a, "fullCalcOnLoad")} fullCalcOnLoad="1"/>`);
+
+  // 시트에 딸린 표(table)·메모 파일 [{ type, path, file }]
+  async function sheetParts(zip, target) {
+    const rels = zip.file(target.replace(/([^/]+)$/, "_rels/$1.rels"));
+    const out = [];
+    for (const t of rels ? (await rels.async("string")).match(/<(?:\w+:)?Relationship\b[^>]*>/g) || [] : []) {
+      if (attr(t, "TargetMode") === "External") continue;
+      const tgt = attr(t, "Target") || "";
+      const path = tgt.startsWith("/") ? tgt.slice(1) : "xl/" + tgt.replace(/^(\.\.\/)+/, "");
+      if (zip.file(path)) out.push({ type: (attr(t, "Type") || "").replace(/^.*\//, ""), path, file: zip.file(path) });
+    }
+    return out;
+  }
+
+  // 계산 체인은 지우고 엑셀이 다시 만들게 한다
+  async function dropCalcChain(zip) {
+    if (!zip.file("xl/calcChain.xml")) return;
+    zip.remove("xl/calcChain.xml");
+    const rels = "xl/_rels/workbook.xml.rels", types = "[Content_Types].xml";
+    zip.file(rels, (await zip.file(rels).async("string")).replace(/<(\w+:)?Relationship\b[^>]*calcChain[^>]*\/>/g, ""));
+    zip.file(types, (await zip.file(types).async("string")).replace(/<(\w+:)?Override\b[^>]*calcChain[^>]*\/>/g, ""));
+  }
+
+  // 함께 쓰는 수식(shared)의 본체가 지워졌으면, 그걸 가리키던 칸은 값만 남긴다
+  function dropOrphanShared(body, P) {
+    const masters = new Set([...body.matchAll(new RegExp(`<${P}f\\s[^>]*[^>/]>`, "g"))].map((m) => attr(m[0], "si")).filter((x) => x != null));
+    return body.replace(new RegExp(`<${P}f\\s[^>]*\\/>`, "g"), (t) => (attr(t, "t") === "shared" && !masters.has(attr(t, "si")) ? "" : t));
+  }
+
+  // ---------- 본체 ----------
+  // templateData: ArrayBuffer, layout: analyzeTemplate 결과(0부터 센 번호), sheetName,
+  // rows: [{ cells: { [tplCol]: {v,t} } }]
+  async function fillTemplate(templateData, sheetName, layout, rows, interim) { // interim: 뒤에 또 손볼 거라 압축하지 않음
+    const zip = await JSZip.loadAsync(templateData);
+    const wbXml = await zip.file("xl/workbook.xml").async("string");
+    const relsXml = await zip.file("xl/_rels/workbook.xml.rels").async("string");
+
+    const { target, sheetIndex } = findSheet(wbXml, relsXml, sheetName);
     let xml = await zip.file(target).async("string");
 
     const P = (/<(\w+:)?sheetData\b/.exec(xml)[1] || "");
@@ -371,47 +416,21 @@
       }
     }
     // 함께 쓰는 수식(shared)의 본체가 데이터 줄에 있다가 지워졌으면, 그걸 가리키던 칸은 값만 남긴다
-    let body = out.join("");
-    const masters = new Set([...body.matchAll(new RegExp(`<${P}f\\s[^>]*[^>/]>`, "g"))].map((m) => attr(m[0], "si")).filter((x) => x != null));
-    body = body.replace(new RegExp(`<${P}f\\s[^>]*\\/>`, "g"), (t) => (attr(t, "t") === "shared" && !masters.has(attr(t, "si")) ? "" : t));
-    xml = before + body + rest;
+    xml = before + dropOrphanShared(out.join(""), P) + rest;
     zip.file(target, xml);
 
     // 5) 통합문서 수준: 인쇄 영역·필터 같은 이름 정의, 표(table)·메모 위치
-    const sheetNameEsc = xmlEsc(sheetName);
-    let newWb = wbXml.replace(/(<(\w+:)?definedName\b([^>]*)>)([\s\S]*?)(<\/(\w+:)?definedName>)/g, (m, open, p, attrs, body, close) => {
-      const local = attr(open, "localSheetId");
-      const mine = local != null ? +local === sheetIndex : body.includes(sheetNameEsc + "!") || body.includes(`'${sheetNameEsc}'!`);
-      if (!mine) return m;
-      const fixed = xmlUnesc(body).replace(/((?:'[^']+'|[^\s!,()=]+)!)((?:\$?[A-Z]{1,3}\$?\d+)(?::\$?[A-Z]{1,3}\$?\d+)?)/g, (mm, sn, ref) => sn + sh.range(ref));
-      return open + xmlEsc(fixed) + close;
-    });
-    if (delta) newWb = newWb.replace(/<(\w+:)?calcPr\b([^>]*)\/>/, (m, p, a) => `<${p || ""}calcPr${dropAttr(a, "fullCalcOnLoad")} fullCalcOnLoad="1"/>`);
-    zip.file("xl/workbook.xml", newWb);
-    const sheetRelsPath = target.replace(/([^/]+)$/, "_rels/$1.rels");
-    const sheetRels = zip.file(sheetRelsPath) ? await zip.file(sheetRelsPath).async("string") : "";
-    for (const t of sheetRels.match(/<(?:\w+:)?Relationship\b[^>]*>/g) || []) {
-      const type = attr(t, "Type") || "", tgt = attr(t, "Target") || "";
-      if (attr(t, "TargetMode") === "External") continue;
-      const tp = tgt.startsWith("/") ? tgt.slice(1) : "xl/" + tgt.replace(/^(\.\.\/)+/, "");
-      const f = zip.file(tp);
-      if (!f) continue;
-      if (/\/table$/.test(type) || /\/comments$/.test(type)) {
-        const tx = await f.async("string");
-        zip.file(tp, tx.replace(/(\sref=")([^"]+)(")/g, (m, a, ref, b) => a + sh.range(ref) + b));
-      } else if (/\/vmlDrawing$/.test(type) && delta) {
+    const newWb = shiftNames(wbXml, sheetName, sheetIndex, sh);
+    zip.file("xl/workbook.xml", delta ? recalcOnLoad(newWb) : newWb);
+    for (const { type, path, file } of await sheetParts(zip, target)) {
+      if (/^(table|comments|threadedComment)$/.test(type)) {
+        zip.file(path, (await file.async("string")).replace(/(\sref=")([^"]+)(")/g, (m, a, ref, b) => a + sh.range(ref) + b));
+      } else if (type === "vmlDrawing" && delta) {
         // 메모 상자 위치(0부터 센 줄 번호)
-        const tx = await f.async("string");
-        zip.file(tp, tx.replace(/(<x:Row>)(\d+)(<\/x:Row>)/g, (m, a, n, b) => a + (sh.row(+n + 1) - 1) + b));
+        zip.file(path, (await file.async("string")).replace(/(<x:Row>)(\d+)(<\/x:Row>)/g, (m, a, n, b) => a + (sh.row(+n + 1) - 1) + b));
       }
     }
-    // 수식 위치가 바뀌었을 수 있으니 계산 체인은 지우고 엑셀이 다시 만들게 한다
-    if (zip.file("xl/calcChain.xml")) {
-      zip.remove("xl/calcChain.xml");
-      zip.file("xl/_rels/workbook.xml.rels", relsXml.replace(/<(\w+:)?Relationship\b[^>]*calcChain[^>]*\/>/g, ""));
-      const ct = await zip.file("[Content_Types].xml").async("string");
-      zip.file("[Content_Types].xml", ct.replace(/<(\w+:)?Override\b[^>]*calcChain[^>]*\/>/g, ""));
-    }
+    await dropCalcChain(zip);
 
     // 6) 두레이(한컴) 공용편집 파일의 빈 글꼴 이름 → 엑셀이 서식을 버리지 않게
     if (stylesFile) {
@@ -419,8 +438,111 @@
       if (fixed !== stylesXml) zip.file("xl/styles.xml", fixed);
     }
 
+    return zip.generateAsync({ type: "uint8array", compression: interim ? "STORE" : "DEFLATE", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  }
+
+  // ---------- 줄 지우기 ----------
+  // makeShifter와 같은 모양. 지운 줄만 가리키던 참조는 range가 빈 글자, 수식은 #REF!
+  function makeDropper(dead) {
+    const MAX_ROW = 1048576;
+    const gone = new Set(dead), list = [...gone].sort((a, b) => a - b);
+    const row = (r) => (r >= MAX_ROW ? r : r - list.filter((d) => d < r).length); // 지운 줄이면 그 자리에 올라올 줄 번호
+    const parse = (ref) => /^(\$?[A-Z]{1,3}\$?)(\d+)$/.exec(ref);
+    function part(ref) {
+      const [a, b] = ref.split(":");
+      const ma = parse(a), mb = b == null ? ma : parse(b);
+      if (!ma || !mb) return ref;
+      const s = row(+ma[2]), e = row(+mb[2]) - (gone.has(+mb[2]) ? 1 : 0);
+      if (e < s) return "";
+      return b == null ? ma[1] + s : `${ma[1]}${s}:${mb[1]}${e}`;
+    }
+    const range = (ref) => ref.split(/\s+/).map(part).filter(Boolean).join(" ");
+    const REF = /(^|[^A-Za-z0-9_!$.'\]])(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?)(?![\w(!])/g;
+    const formulaXml = (f, fn) => {
+      const a = xmlUnesc(f);
+      const b = a.split('"').map((seg, i) => (i % 2 ? seg : seg.replace(REF, (m, pre, ref) => pre + (fn || ((x) => part(x) || "#REF!"))(ref)))).join('"');
+      return a === b ? f : xmlEsc(b);
+    };
+    // 드롭다운·조건부 서식의 수식: $ 없는 줄 번호는 범위 첫 칸에서의 거리라서, 첫 칸이 옮겨 간 만큼만 옮긴다
+    const relative = (f, top) => formulaXml(f, (ref) => {
+      const abs = (x) => /\$\d+$/.test(x);
+      if (ref.split(":").every(abs)) return part(ref) || "#REF!";
+      return ref.split(":").map((x) => { const m = parse(x); return m ? m[1] + (abs(x) ? row(+m[2]) : Math.max(1, +m[2] + row(top) - top)) : x; }).join(":");
+    });
+    return { row, gone, range, formulaXml, relative };
+  }
+
+  // 여러 시트에서 줄을 통째로 지우고 아래를 올린다. drops: [{ sheetName, rows: [1부터 센 줄 번호] }]
+  async function removeRows(data, drops) {
+    const zip = await JSZip.loadAsync(data);
+    for (const { sheetName, rows } of drops) {
+      const sh = makeDropper(rows);
+      const wbXml = await zip.file("xl/workbook.xml").async("string");
+      const relsXml = await zip.file("xl/_rels/workbook.xml.rels").async("string");
+      const { target, sheetIndex } = findSheet(wbXml, relsXml, sheetName);
+      const xml = await zip.file(target).async("string");
+      const P = /<(\w+:)?sheetData\b/.exec(xml)[1] || "";
+      const from = xml.indexOf(">", xml.search(new RegExp(`<${P}sheetData\\b`))) + 1, to = xml.indexOf(`</${P}sheetData>`, from);
+      const body = splitRows(xml.slice(from, to), P).filter((r) => !sh.gone.has(r.r)).map((r) => (r.r > rows[0] ? moveRow(r, sh.row(r.r), P, sh) : shiftFormulasIn(r.xml, P, sh))).join("");
+
+      // 앞부분: 표 크기, 화면 위치, 틀 고정 줄 수
+      const head = xml.slice(0, from)
+        .replace(/(<(?:\w+:)?dimension\b[^>]*\sref=")([^"]+)(")/, (m, a, ref, b) => a + (sh.range(ref) || "A1") + b)
+        .replace(/(\stopLeftCell=")(\$?[A-Z]+)(\d+)(")/g, (m, a, c, r, b) => a + c + sh.row(+r) + b)
+        .replace(/<(?:\w+:)?pane\b[^>]*>/g, (t) => {
+          const n = +(attr(t, "ySplit") || 0);
+          return n && /^frozen/.test(attr(t, "state") || "") ? setAttr(t, "ySplit", Math.max(1, n - rows.filter((r) => r <= n).length)) : t;
+        });
+
+      // 뒷부분: 범위가 통째로 사라진 드롭다운·링크·병합은 지우고 개수를 맞춘다
+      let tail = xml.slice(to);
+      const item = (name) => new RegExp(`<((?:\\w+:)?)${name}\\b(?:[^>]*?\\/>|[^>]*>[\\s\\S]*?<\\/\\1${name}>)`, "g");
+      for (const name of ["dataValidation", "conditionalFormatting", "hyperlink", "mergeCell", "ignoredError", "protectedRange"]) {
+        tail = tail.replace(item(name), (m) => {
+          const open = /^<[^>]*>/.exec(m)[0];
+          const inner = /<(?:\w+:)?sqref>([^<]+)</.exec(m);
+          const old = attr(open, "sqref") || attr(open, "ref") || (inner && inner[1]);
+          if (!old) return m;
+          const now = sh.range(old);
+          if (!now) return "";
+          if (name === "mergeCell" && (now.split(":")[0] === now.split(":")[1])) return "";
+          const top = Math.min(...old.split(/\s+/).map((x) => +/\d+/.exec(x)));
+          return m.replace(open, () => open.replace(/(\s(?:sqref|ref)=")[^"]+(")/, `$1${now}$2`))
+            .replace(/(<(?:\w+:)?sqref>)[^<]+(<)/, (x, a, b) => a + now + b)
+            .replace(/(<(?:\w+:)?(?:formula\d?|f)>)([\s\S]*?)(<\/(?:\w+:)?(?:formula\d?|f)>)/g, (x, a, f, b) => a + sh.relative(f, top) + b);
+        });
+      }
+      for (const name of ["dataValidation", "conditionalFormatting", "hyperlink", "mergeCell", "ignoredError", "protectedRange"]) {
+        tail = tail.replace(new RegExp(`(<((?:\\w+:)?)${name}s\\b[^>]*>)([\\s\\S]*?)(<\\/\\2${name}s>)`, "g"), (m, open, p, inside, close) => {
+          const n = (inside.match(new RegExp(`<${p}${name}\\b`, "g")) || []).length;
+          return n ? (/\scount="/.test(open) ? setAttr(open, "count", n) : open) + inside + close : "";
+        });
+      }
+      tail = tail.replace(/<((?:\w+:)?)ext\b[^>]*>\s*<\/\1ext>/g, "").replace(/<((?:\w+:)?)extLst\b[^>]*>\s*<\/\1extLst>/g, "");
+      tail = tail.replace(/(<(?:\w+:)?autoFilter\b[^>]*\sref=")([^"]+)(")/g, (m, a, ref, b) => a + (sh.range(ref) || ref) + b);
+      zip.file(target, head + dropOrphanShared(body, P) + tail);
+      zip.file("xl/workbook.xml", recalcOnLoad(shiftNames(wbXml, sheetName, sheetIndex, sh)));
+
+      for (const { type, path, file } of await sheetParts(zip, target)) {
+        if (type === "table") {
+          zip.file(path, (await file.async("string")).replace(/(\sref=")([^"]+)(")/g, (m, a, ref, b) => a + (sh.range(ref) || ref) + b));
+        } else if (/^(comments|threadedComment)$/.test(type)) {
+          zip.file(path, (await file.async("string")).replace(/<((?:\w+:)?(?:comment|threadedComment))\b[^>]*?(?:\/>|>[\s\S]*?<\/\1>)/g, (m) => {
+            const now = sh.range(attr(/^<[^>]*>/.exec(m)[0], "ref") || "");
+            return now && m.replace(/(\sref=")[^"]+(")/, `$1${now}$2`);
+          }));
+        } else if (type === "vmlDrawing") {
+          zip.file(path, (await file.async("string")).replace(/<v:shape\b[\s\S]*?<\/v:shape>/g, (m) => {
+            const r = /<x:Row>(\d+)<\/x:Row>/.exec(m);
+            if (!r) return m;
+            return sh.gone.has(+r[1] + 1) ? "" : m.replace(r[0], `<x:Row>${sh.row(+r[1] + 1) - 1}</x:Row>`);
+          }));
+        }
+      }
+    }
+    await dropCalcChain(zip);
     return zip.generateAsync({ type: "uint8array", compression: "DEFLATE", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   }
 
-  g.MergeWriter = { fillTemplate, makeShifter, idxToCol, colToIdx };
+  g.MergeWriter = { fillTemplate, removeRows, makeShifter, idxToCol, colToIdx };
 })(typeof window !== "undefined" ? window : globalThis);

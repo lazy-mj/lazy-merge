@@ -134,7 +134,9 @@
 
     let footerRow = -1;
     for (let rr = dataStart; rr < grid.length; rr++) if (isFooterRow(grid[rr])) { footerRow = rr; break; }
-    return { headerRow, headerRows, cols, firstCol, lastCol, seqCol, sampleRows, dataStart, footerRow };
+    // 취합본에서 뺄 줄: 예시 줄만. "작성 방법 안내" 줄은 양식의 설명이라 남긴다
+    const exampleRows = sampleRows.filter((i) => isSampleRow(grid[i], seqCol) || grid[i].some((c) => isText(c) && GUIDE_MARK.test(T.cellText(c)) && SAMPLE_MARK.test(T.cellText(c).slice(0, 20)) && !/안내/.test(T.cellText(c).slice(0, 20))));
+    return { headerRow, headerRows, cols, firstCol, lastCol, seqCol, sampleRows, exampleRows, dataStart, footerRow };
   }
 
   // 제출 파일 한 시트에서 템플릿 헤더를 찾고 열을 짝짓는다

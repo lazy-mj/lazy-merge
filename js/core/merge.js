@@ -104,7 +104,7 @@
         const row = r.rows.shift();
         r.skipped.sample++;
         const own = u.fi === baseIndex && row.sheet === tpl.sheetName;
-        if (own && row.srcRow - 1 === tpl.dataStart) { tpl.sampleRows.push(tpl.dataStart); tpl.dataStart++; }
+        if (own && row.srcRow - 1 === tpl.dataStart) { tpl.sampleRows.push(tpl.dataStart); tpl.exampleRows.push(tpl.dataStart); tpl.dataStart++; }
         if (n === 0 && own) r.issues.push({ level: "info", kind: "example", file: r.fileName, srcRow: row.srcRow, rowIndex: -1, count: top[1], detail: top[0].split("\u0001").filter(Boolean).join(" · "), msg: `파일 ${top[1]}개에 똑같이 들어 있는 줄이라 작성 예시로 보고 뺐어요` });
       }
     }
@@ -194,8 +194,11 @@
   // 결과 → xlsx. 시트마다 차례로 채우고, 한 시트로 모은 나머지 시트는 비운다
   async function write(data, R) {
     let out = data;
-    for (const p of R.parts) out = await g.MergeWriter.fillTemplate(out, p.sheetName, p.tpl, p.rows);
-    for (const f of R.folded) out = await g.MergeWriter.fillTemplate(out, f.sheetName, f.tpl, []);
+    const steps = [...R.parts, ...R.folded.map((f) => ({ ...f, rows: [] }))];
+    // 취합본에는 응답만: 양식에 있던 예시 줄은 마지막에 지운다
+    const drops = steps.filter((p) => p.tpl.exampleRows.length).map((p) => ({ sheetName: p.sheetName, rows: p.tpl.exampleRows.map((r) => r + 1) }));
+    for (let i = 0; i < steps.length; i++) out = await g.MergeWriter.fillTemplate(out, steps[i].sheetName, steps[i].tpl, steps[i].rows, drops.length > 0 || i < steps.length - 1);
+    if (drops.length) out = await g.MergeWriter.removeRows(out, drops);
     return out;
   }
 
