@@ -112,8 +112,12 @@
     });
     for (const list of seen.values()) {
       if (list.length < 2) continue;
-      const where = list.map((r) => `${r.file} ${r.srcRow}행`).join(", ");
-      issues.push({ level: "warn", kind: "duplicate", msg: `완전히 같은 줄이 ${list.length}개 있어요: ${where}`, rowIndexes: list.map((r) => idx.get(r)) });
+      const what = dataCols.map((c) => val(list[0], c.col).replace(/\s+/g, " ").trim()).filter(Boolean).join(" · ");
+      issues.push({
+        level: "warn", kind: "duplicate", msg: `완전히 같은 줄이 ${list.length}개 있어요`,
+        detail: what.length > 120 ? what.slice(0, 120) + "…" : what, // 어떤 내용의 줄인지
+        items: list.map((r) => ({ file: r.file, srcRow: r.srcRow })), rowIndexes: list.map((r) => idx.get(r)),
+      });
     }
 
     // "사용 안함"·"없음"을 골랐거나 묶음의 첫 칸부터 비었으면, 거기 딸린 칸은 비어 있는 게 맞다
@@ -138,7 +142,10 @@
         const need = rows.filter((r) => val(r, dc.col) || !notNeeded(r, dc));
         const empty = need.filter((r) => !val(r, dc.col));
         if (need.length < 3 || !empty.length || empty.length / need.length > 0.2) continue;
-        for (const row of empty) add("info", "blank", `"${dc.short}" 칸이 비어 있어요${where(row, dc)}`, row, dc.col);
+        for (const row of empty) {
+          add("info", "blank", `"${dc.short}" 칸이 비어 있어요${where(row, dc)}`, row, dc.col);
+          issues[issues.length - 1].head = `${dc.short}${where(row, dc)}`; // 화면에서 같은 열끼리 묶는 소제목
+        }
       }
     }
     return issues;

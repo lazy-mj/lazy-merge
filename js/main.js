@@ -154,6 +154,34 @@
     example: "예시로 본 줄",
   };
 
+  const KIND_DESC = {
+    duplicate: "서로 다른 사람이 똑같이 적은 것이면 그대로 두세요. 취합본에는 모두 들어가 있어요.",
+  };
+
+  // 줄 목록: 한 줄에 하나씩 [행 | 파일 | 설명]. 길면 10개만 보이고 나머지는 접어 둔다
+  const SHOW = 10;
+  function issueRows(items) {
+    const li = (i) => `<li>${i.srcRow ? `<span class="iss-row">${i.srcRow}행</span>` : ""}<span class="iss-text">${i.file ? `<span class="iss-file">${esc(i.file)}</span>` : ""}${i.msg ? `<span class="iss-msg">${esc(i.msg)}</span>` : ""}</span></li>`;
+    const rest = items.slice(SHOW);
+    return `<ul class="iss-list">${items.slice(0, SHOW).map(li).join("")}</ul>` +
+      (rest.length ? `<details class="iss-more"><summary>${rest.length}개 더 보기</summary><ul class="iss-list">${rest.slice(0, 500).map(li).join("")}</ul>${rest.length > 500 ? `<p class="iss-desc">… 외 ${rest.length - 500}개</p>` : ""}</details>` : "");
+  }
+  // 소제목이 있는 것(중복 묶음, 같은 열의 빈 칸)은 소제목 아래에 나열한다
+  function issueBody(list) {
+    const groups = new Map();
+    const plain = [];
+    for (const i of list) {
+      if (i.items) groups.set(i, { title: i.msg, detail: i.detail, items: i.items });
+      else if (i.head) {
+        if (!groups.has(i.head)) groups.set(i.head, { title: i.head, items: [], count: true });
+        groups.get(i.head).items.push({ file: i.file, srcRow: i.srcRow });
+      } else plain.push(i);
+    }
+    return [...groups.values()]
+      .map((b) => `<section class="iss-group"><h4>${esc(b.title)}${b.count ? ` <span>${b.items.length}칸</span>` : ""}</h4>${b.detail ? `<p class="iss-detail">${esc(b.detail)}</p>` : ""}${issueRows(b.items)}</section>`)
+      .join("") + (plain.length ? issueRows(plain) : "");
+  }
+
   function renderResult() {
     const R = state.result;
     const base = goodFiles()[R.baseIndex];
@@ -197,10 +225,7 @@
             // 처음엔 전부 접어 둔다. 대신 첫 항목을 한 줄 미리 보여주고, 맨 위 줄은 "펼쳐 보기"를 살짝 흔들어 눈에 띄게
             const first = list[0];
             const peek = `${first.file ? `${first.file}${first.srcRow ? ` ${first.srcRow}행` : ""} · ` : ""}${first.msg}`;
-            return `<details class="iss iss-${lv}${n === 0 ? " iss-nudge" : ""}"><summary><span class="iss-cnt">${list.length}</span><span class="iss-head"><span class="iss-kind">${esc(KIND_LABEL[k] || (k === "error" ? "제외된 파일" : k))}</span><span class="iss-peek">${esc(peek)}${list.length > 1 ? ` 외 ${list.length - 1}건` : ""}</span></span><span class="iss-open">펼쳐 보기</span></summary><ul>${list
-              .slice(0, 200)
-              .map((i) => `<li>${i.file ? `<span class="iss-where">${esc(i.file)}${i.srcRow ? ` ${i.srcRow}행` : ""}</span>` : ""}${esc(i.msg)}</li>`)
-              .join("")}${list.length > 200 ? `<li>… 외 ${list.length - 200}건</li>` : ""}</ul></details>`;
+            return `<details class="iss iss-${lv}${n === 0 ? " iss-nudge" : ""}"><summary><span class="iss-cnt">${list.length}</span><span class="iss-head"><span class="iss-kind">${esc(KIND_LABEL[k] || (k === "error" ? "제외된 파일" : k))}</span><span class="iss-peek">${esc(peek)}${list.length > 1 ? ` 외 ${list.length - 1}건` : ""}</span></span><span class="iss-open">펼쳐 보기</span></summary><div class="iss-body">${KIND_DESC[k] ? `<p class="iss-desc">${esc(KIND_DESC[k])}</p>` : ""}${issueBody(list)}</div></details>`;
           })
           .join("")
       : `<div class="all-good">확인할 것이 없어요.</div>`;
