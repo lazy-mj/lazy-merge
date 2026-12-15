@@ -92,7 +92,7 @@
         const row = r.rows.shift();
         r.skipped.sample++;
         if (i === baseIndex && row.srcRow - 1 === tpl.dataStart) { tpl.sampleRows.push(tpl.dataStart); tpl.dataStart++; }
-        if (n === 0 && i === baseIndex) r.issues.push({ level: "info", kind: "example", file: r.fileName, srcRow: row.srcRow, rowIndex: -1, msg: `${top[1]}개 파일의 첫 줄이 똑같아서 예시 줄로 보고 뺐어요. 취합본에는 예시로 한 번만 남아요` });
+        if (n === 0 && i === baseIndex) r.issues.push({ level: "info", kind: "example", file: r.fileName, srcRow: row.srcRow, rowIndex: -1, count: top[1], detail: top[0].split("\u0001").filter(Boolean).join(" · "), msg: `파일 ${top[1]}개에 똑같이 들어 있는 줄이라 작성 예시로 보고 뺐어요` });
       });
     }
   }
@@ -103,7 +103,7 @@
   function run(files, baseIndex, opts) {
     const baseFile = files[baseIndex];
     const base = analyzeAsBase(baseFile.book);
-    if (!base) throw new Error(`"${baseFile.name}"에서 헤더 줄을 찾지 못해 틀로 쓸 수 없어요.`);
+    if (!base) throw new Error(`"${baseFile.name}"에서 헤더 줄을 찾지 못해 양식으로 쓸 수 없어요.`);
     const tpl = base.tpl;
     const period = C.findPeriod(base.sheet.grid, tpl.headerRow);
     const results = files.map((f) => X.extractFile(f.name, f === baseFile ? { sheets: [base.sheet] } : f.book, tpl));

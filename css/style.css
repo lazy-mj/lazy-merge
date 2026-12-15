@@ -89,3 +89,13 @@
 .iss .iss-more summary{display:inline-flex; margin-top:6px; padding:5px 12px; border-radius:999px; background:#EEF2F7; font-size:12.5px; font-weight:700; color:var(--ink-soft);}
 .iss-more[open] > summary{display:none !important;}
 .iss-more[open] > .iss-list{border-top:1px solid #F0F3F7;}
+.mode-sub{font-size:12.5px; color:var(--ink-soft);}
+.sum-extra{display:none;}
+.is-open .sum-extra{display:table-row;}
+.sum-more{display:block; width:100%; padding:10px; border:0; border-bottom:1px solid var(--border); background:#F7F9FC; font:inherit; font-size:13px; font-weight:700; color:var(--primary); cursor:pointer;}
+.sum-more:hover{background:#EEF2FB;}
+.check-head{margin:30px 0 14px; padding:16px 18px; border-radius:14px; background:#FFF3DC; border:1px solid #F7D9A6;}
+.check-head h3{display:flex; align-items:center; gap:10px; margin:0 0 6px; font-size:20px; font-weight:800; color:#7A4700;}
+.check-icon{flex:none; width:26px; height:26px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:#F59E0B; color:#fff; font-size:16px; font-weight:900;}
+.check-cnt{padding:2px 10px; border-radius:999px; background:#F59E0B; color:#fff; font-size:13px; font-weight:800;}
+.check-head p{margin:0; font-size:13.5px; line-height:1.6; color:var(--ink);}

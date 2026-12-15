@@ -55,7 +55,7 @@
       }
     }
     state.files.sort((a, b) => sorter.compare(a.name, b.name));
-    $("#runBtn .btn-label").textContent = "틀 고르는 중…";
+    $("#runBtn .btn-label").textContent = "양식 고르는 중…";
     await new Promise((r) => setTimeout(r, 0));
     autoPickBase();
     renderFiles();
@@ -80,7 +80,7 @@
     }
     const byName = new Map((preview ? preview.results : []).map((r) => [r.fileName, r]));
     $("#fileList").innerHTML = state.files.length
-      ? `<div class="fl-head"><span>파일 ${state.files.length}개</span><span class="fl-hint">틀: 결과 파일의 서식·안내문을 가져올 파일</span></div>` +
+      ? `<div class="fl-head"><span>파일 ${state.files.length}개</span><span class="fl-hint">양식: 취합본의 서식·안내문으로 쓸 파일</span></div>` +
         state.files
           .map((f) => {
             const r = byName.get(f.name);
@@ -94,7 +94,7 @@
             }
             const isBase = f.id === state.baseId;
             return `<div class="fl-row${isBase ? " is-base" : ""}">
-              <label class="fl-base" title="이 파일을 틀로 쓰기"><input type="radio" name="base" value="${f.id}" ${isBase ? "checked" : ""} ${f.book ? "" : "disabled"}><span>${isBase ? "틀" : "틀로"}</span></label>
+              <label class="fl-base" title="이 파일을 양식으로 쓰기"><input type="radio" name="base" value="${f.id}" ${isBase ? "checked" : ""} ${f.book ? "" : "disabled"}><span>${isBase ? "양식" : "양식으로"}</span></label>
               <span class="fl-name" title="${esc(f.name)}">${esc(f.name)}</span>
               <span class="fl-status">${status}</span>
               <button class="fl-remove" data-id="${f.id}" aria-label="${esc(f.name)} 빼기">✕</button>
@@ -151,7 +151,7 @@
     "new-row": "목록에 없던 줄",
     "no-key": "넣지 못한 줄",
     "same-key": "구분이 안 되는 줄",
-    example: "예시로 본 줄",
+    "error-value": "엑셀 오류 값",
   };
 
   const KIND_DESC = {
@@ -188,7 +188,7 @@
     const used = R.results.filter((r) => r.rows.length);
     const excluded = R.results.filter((r) => !r.sheet);
     $("#resultDesc").innerHTML =
-      `파일 <b>${used.length}</b>개에서 <b>${R.rows.length}</b>줄을 모았어요. 틀: <b>${esc(base.name)}</b> (${esc(R.sheetName)} 시트, 헤더 ${R.tpl.headerRow + 1}행)` +
+      `파일 <b>${used.length}</b>개에서 <b>${R.rows.length}</b>줄을 모았어요. 양식: <b>${esc(base.name)}</b> (${esc(R.sheetName)} 시트, 헤더 ${R.tpl.headerRow + 1}행)` +
       (R.period ? ` · 집계 기간 ${esc(R.period.text)}` : "");
 
     // 같은 목록을 나눠 채운 파일들이면 어떻게 합쳤는지 알리고, 바꿀 수 있게
@@ -197,27 +197,34 @@
       ? `<div class="mode-note"><p><b>같은 목록을 나눠 채운 파일들로 보여서, 같은 줄끼리 한 줄로 합쳤어요.</b><br>같은 줄인지는 ${esc(keyText)}(으)로 구분했어요.</p><button type="button" class="mode-btn" data-mode="append">합치지 않고 이어 붙이기</button></div>`
       : `<div class="mode-note"><p><b>모든 줄을 그대로 이어 붙였어요.</b><br>같은 목록을 나눠 채운 파일들로 보여요. 같은 줄이 여러 번 나올 수 있어요.</p><button type="button" class="mode-btn" data-mode="auto">같은 줄끼리 합치기</button></div>`;
 
-    // 파일별 요약
-    $("#summaryArea").innerHTML = `<table class="sum-table"><thead><tr><th>파일</th><th>시트</th><th>${R.overlay ? "읽은 줄" : "가져온 줄"}</th>${R.overlay ? "<th>채운 칸</th>" : ""}<th>건너뛴 줄</th></tr></thead><tbody>${R.results
-      .map((r, ri) => {
+    // 모든 파일에 똑같이 든 작성 예시 줄을 뺐으면 무엇을 뺐는지 보여준다
+    const exs = R.issues.filter((i) => i.kind === "example");
+    if (exs.length) $("#modeArea").innerHTML += `<div class="mode-note"><p><b>작성 예시 줄은 빼고 모았어요.</b> 파일 ${exs[0].count}개에 똑같이 들어 있는 줄이에요. 취합본에는 양식에 있던 예시로 한 번만 남아요.<br><span class="mode-sub">뺀 줄(${exs[0].srcRow}행): ${esc(exs[0].detail.length > 110 ? exs[0].detail.slice(0, 110) + "…" : exs[0].detail)}</span></p></div>`;
+
+    // 파일별 요약: 제외된 파일을 맨 위로, 10개까지만 보이고 나머지는 "더 보기"
+    const TOP = 10;
+    const order0 = R.results.map((r, ri) => [r, ri]).sort((a, b) => !!a[0].sheet - !!b[0].sheet || a[1] - b[1]);
+    $("#summaryArea").classList.remove("is-open");
+    $("#summaryArea").innerHTML = `<table class="sum-table"><thead><tr><th>파일</th><th>시트</th><th>${R.overlay ? "읽은 줄" : "가져온 줄"}</th>${R.overlay ? "<th>채운 칸</th>" : ""}<th>건너뛴 줄</th></tr></thead><tbody>${order0
+      .map(([r, ri], n) => {
         const sk = r.skipped;
-        const skipped = [sk.sample && `샘플 ${sk.sample}`, sk.empty && `빈 줄 ${sk.empty}`, sk.footer && `합계·안내 ${sk.footer}`].filter(Boolean).join(", ");
-        return `<tr class="${r.sheet ? "" : "row-err"}"><td>${esc(r.fileName)}</td><td>${esc(r.sheet || "헤더 못 찾음 · 제외")}</td><td class="num">${r.rows.length}</td>${R.overlay ? `<td class="num">${R.overlay.filled[ri]}</td>` : ""}<td>${esc(skipped || "-")}</td></tr>`;
+        const skipped = [sk.sample && `작성 예시·안내 ${sk.sample}`, sk.empty && `빈 줄 ${sk.empty}`, sk.footer && `합계·안내 ${sk.footer}`].filter(Boolean).join(", ");
+        return `<tr class="${r.sheet ? "" : "row-err"}${n >= TOP ? " sum-extra" : ""}"><td>${esc(r.fileName)}</td><td>${esc(r.sheet || "헤더 못 찾음 · 제외")}</td><td class="num">${r.rows.length}</td>${R.overlay ? `<td class="num">${R.overlay.filled[ri]}</td>` : ""}<td>${esc(skipped || "-")}</td></tr>`;
       })
-      .join("")}</tbody></table>`;
+      .join("")}</tbody></table>${order0.length > TOP ? `<button type="button" class="sum-more" aria-expanded="false">나머지 파일 ${order0.length - TOP}개 더 보기</button>` : ""}`;
 
     // 확인할 것
-    const issues = R.issues.filter((i) => i.level !== "info" || i.kind === "renamed-col" || ["blank", "changed", "same-key", "example"].includes(i.kind));
+    const issues = R.issues.filter((i) => i.level !== "info" || i.kind === "renamed-col" || ["blank", "changed", "same-key", "error-value"].includes(i.kind));
     const groups = new Map();
     for (const i of issues) {
       const k = i.kind || i.level;
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(i);
     }
-    const order = ["error", "conflict", "no-key", "new-row", "missing-col", "extra-col", "out-of-period", "date-format", "variant", "duplicate", "changed", "same-key", "example", "blank", "renamed-col", "no-rows"];
+    const order = ["error", "conflict", "no-key", "new-row", "missing-col", "extra-col", "error-value", "out-of-period", "date-format", "variant", "duplicate", "changed", "same-key", "blank", "renamed-col", "no-rows"];
     const keys = [...groups.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b));
     $("#issueArea").innerHTML = issues.length
-      ? `<h3 class="sec-title">확인해 보세요 <span class="cnt">${issues.length}</span></h3><p class="sec-desc">값은 바꾸지 않았어요. 필요하면 원본을 고쳐서 다시 넣거나, 받은 취합본에서 직접 고치세요.</p>` +
+      ? `<div class="check-head"><h3><span class="check-icon" aria-hidden="true">!</span>확인해 보세요 <span class="check-cnt">${issues.length}건</span></h3><p>중복되거나 비어 있는 칸처럼 <b>잘못 적었을 수 있는 항목</b>이에요. 아래를 눌러 맞는지 확인해 주세요. 틀린 곳은 취합본에서 직접 고치거나, 원본을 고쳐 다시 넣으면 돼요.</p></div>` +
         keys
           .map((k, n) => {
             const list = groups.get(k);
@@ -297,6 +304,13 @@
       renderFiles();
     });
     $("#runBtn").addEventListener("click", runMerge);
+    $("#summaryArea").addEventListener("click", (e) => {
+      const b = e.target.closest(".sum-more");
+      if (!b) return;
+      const open = $("#summaryArea").classList.toggle("is-open");
+      b.setAttribute("aria-expanded", open);
+      b.textContent = open ? "접기" : `나머지 파일 ${$("#summaryArea").querySelectorAll(".sum-extra").length}개 더 보기`;
+    });
     $("#modeArea").addEventListener("click", (e) => {
       const b = e.target.closest(".mode-btn");
       if (!b) return;
