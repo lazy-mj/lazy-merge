@@ -208,6 +208,35 @@ const tplStyle = (r, c) => (r === 1 ? 1 : r === 4 ? 2 : r >= 5 ? 3 : 0);
     ok(T2.overlay && T2.rows.length === 40, `번호 열이 없어도 담당자+결과물명으로 알아봄 (${T2.key}, ${T2.rows.length}줄)`);
   }
 
+  console.log("엑셀이 복구 창을 띄우지 않게 (XML이 깨지지 않는지)");
+  {
+    const h1 = ["성명", "부서", "도구", null, "합계"], h2 = [null, null, "이름", "요금제", null];
+    const mk = async (name, n, tail) => {
+      const z = await JSZip.loadAsync(await makeXlsx({ rows: [["조사"], h1, h2, ...Array.from({ length: n }, (_, i) => [`${name}${i}`, "부서", "도구", "유료", i]), [], ["※ 안내"]], styleOf: () => 3, merges: ["A2:A3", "B2:B3", "C2:D2", "E2:E3", "B4:B5"] }));
+      let x = await z.file("xl/worksheets/sheet1.xml").async("string");
+      // 헤더 위 줄에 함께 쓰는 수식(본체 + 스스로 닫힌 태그), 표 아래에는 본체가 데이터 줄에 있던 수식
+      x = x.replace("</row>", '<c r="G1"><f t="shared" ref="G1:I1" si="0">SUM(E4:E5)</f><v>1</v></c><c r="H1"><f t="shared" si="0"/><v>2</v></c><c r="I1"><f>IF(E4&lt;3,"&lt;a&gt;",1)</f><v>1</v></c></row>');
+      x = x.replace(/<\/row><\/sheetData>/, `<c r="G${n + 5}"><f t="shared" si="9"/><v>7</v></c></row></sheetData>`);
+      z.file("xl/worksheets/sheet1.xml", x);
+      const d = await z.generateAsync({ type: "uint8array" });
+      return { name: name + ".xlsx", data: d, book: MergeGrid.readBook(d) };
+    };
+    const fs2 = [await mk("가", 2), await mk("나", 5)];
+    const S = MergeCore.run(fs2, 0);
+    const bytes = await MergeWriter.fillTemplate(fs2[0].data, S.sheetName, S.tpl, S.rows);
+    const x = await (await JSZip.loadAsync(bytes)).file("xl/worksheets/sheet1.xml").async("string");
+    // 여닫는 태그 짝이 맞는지
+    const stack = [];
+    let bad = "";
+    for (const m of x.matchAll(/<(\/?)([\w:]+)(?:\s[^<>]*?)?(\/?)>/g)) {
+      if (m[1]) { if (stack.pop() !== m[2]) { bad = m[2]; break; } } else if (!m[3]) stack.push(m[2]);
+    }
+    ok(S.rows.length === 7 && !bad && !stack.length, `태그 짝이 맞음 ${bad}`);
+    ok(/<f t="shared" si="0"\/><v>2<\/v>/.test(x) && /SUM\(E4:E10\)/.test(x), "스스로 닫힌 수식 태그는 그대로, 합계 범위는 늘어남");
+    ok(!/si="9"/.test(x), "본체가 사라진 함께 쓰는 수식은 값만 남김");
+    ok(/ref="A2:A3"/.test(x) && /ref="E2:E3"/.test(x) && !/ref="B4:B\d+"/.test(x) && /<mergeCells count="4">/.test(x), "헤더 세로 병합은 안 늘어나고, 데이터 줄을 묶은 병합은 풀림");
+  }
+
   console.log(fails ? `\n실패 ${fails}개` : "\n모두 통과");
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

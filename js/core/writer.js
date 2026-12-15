@@ -31,7 +31,8 @@
       .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, "")
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const xmlUnesc = (s) =>
-    String(s).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+    String(s).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+      .replace(/&#x([0-9a-f]+);/gi, (m, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (m, d) => String.fromCodePoint(+d)).replace(/&amp;/g, "&");
   const attr = (tag, name) => {
     const m = new RegExp(`\\s${name}="([^"]*)"`).exec(tag);
     return m ? m[1] : null;
@@ -62,6 +63,10 @@
       if (e > s && s <= D && e >= D - 1) e2 = Math.max(e2, newEnd);
       return `${ma[1]}${row(s)}:${mb[1]}${e2}`;
     }
+    // 병합: 자리만 옮기고 넓히지 않는다 (2줄 헤더의 세로 병합 A7:A8 이 데이터 끝까지 늘어나지 않게)
+    function merge(ref) {
+      return ref.split(":").map(one).join(":");
+    }
     function range(ref) {
       return ref
         .split(/\s+/)
@@ -79,7 +84,12 @@
         .map((seg, i) => (i % 2 ? seg : seg.replace(REF, (m, pre, a, b) => pre + (b ? pair(a, b) : one(a)))))
         .join('"');
     }
-    return { row, range, formula };
+    // XML 안의 수식: 바뀌는 참조가 없으면 원래 글자 그대로 둔다
+    const formulaXml = (f) => {
+      const a = xmlUnesc(f), b = formula(a);
+      return a === b ? f : xmlEsc(b);
+    };
+    return { row, range, merge, formula, formulaXml };
   }
 
   // ---------- 날짜 서식 ----------
@@ -141,7 +151,7 @@
   // 수식이 있는 셀의 <f> 안만 밀기
   const shiftFormulasIn = (xml, P, sh) =>
     xml
-      .replace(new RegExp(`(<${P}f\\b[^>]*>)([\\s\\S]*?)(<\\/${P}f>)`, "g"), (m, a, f, b) => a + xmlEsc(sh.formula(xmlUnesc(f))) + b)
+      .replace(new RegExp(`(<${P}f(?:\\s[^>]*[^>/])?>)([\\s\\S]*?)(<\\/${P}f>)`, "g"), (m, a, f, b) => a + sh.formulaXml(f) + b) // <f …/> 처럼 스스로 닫힌 태그는 제외
       .replace(new RegExp(`(<${P}f\\b[^>]*\\sref=")([^"]+)(")`, "g"), (m, a, ref, b) => a + sh.range(ref) + b);
 
   // 줄 하나를 통째로 아래로 옮기기 (줄 번호, 셀 주소, 수식)
@@ -210,7 +220,7 @@
     const N = rows.length;
     const total = Math.max(N, slots);
     const delta = Math.max(0, N - slots);
-    const newEnd = D + total - 1;
+    const newEnd = D + N - 1; // 범위를 넓힐 끝줄. 양식의 빈 줄이 남으면 필터·인쇄 범위를 빈 줄까지 늘리지 않는다
     const sh = makeShifter(D, E, delta, newEnd);
 
     // 서식 본보기 줄: 데이터 첫 줄 → 없으면 마지막 샘플 줄. 모든 데이터 줄을 이 서식으로 맞춘다
@@ -289,13 +299,22 @@
     const fix = (s) =>
       s.replace(/(\s(?:ref|sqref)=")([^"]+)(")/g, (m, a, ref, b) => a + sh.range(ref) + b)
         .replace(/(<(?:\w+:)?sqref>)([^<]+)(<\/(?:\w+:)?sqref>)/g, (m, a, ref, b) => a + sh.range(ref) + b)
-        .replace(/(<(?:\w+:)?(?:formula\d?|f)>)([\s\S]*?)(<\/(?:\w+:)?(?:formula\d?|f)>)/g, (m, a, f, b) => a + xmlEsc(sh.formula(xmlUnesc(f))) + b);
+        .replace(/(<(?:\w+:)?(?:formula\d?|f)>)([\s\S]*?)(<\/(?:\w+:)?(?:formula\d?|f)>)/g, (m, a, f, b) => a + sh.formulaXml(f) + b);
     // 틀에 걸려 있던 필터 조건은 풀고(필터 단추는 남김) 전체를 보여준다
     const clearFilter = (s) => s.replace(new RegExp(`(<${P}autoFilter\\b[^>]*?)(?<!\\/)>[\\s\\S]*?<\\/${P}autoFilter>`, "g"), "$1/>");
     before = before.replace(/\sfilterMode="[^"]*"/, "");
     rest = clearFilter(rest);
     before = fix(before);
-    rest = fix(rest);
+    // 병합은 따로: 데이터 줄을 여러 줄 묶은 병합은 지우고(줄을 새로 썼으므로), 나머지는 자리만 옮긴다
+    const MC = new RegExp(`<${P}mergeCell\\b[^>]*?\\/>`, "g");
+    const mergesXml = new RegExp(`<${P}mergeCells\\b[^>]*>[\\s\\S]*?<\\/${P}mergeCells>`);
+    const mergeBlock = mergesXml.exec(rest);
+    const keptMerges = (mergeBlock ? mergeBlock[0].match(MC) || [] : []).filter((t) => {
+      const [a, b] = (attr(t, "ref") || "").split(":").map(parseAddr);
+      return a && b && !(b.r > a.r && a.r <= E && b.r >= D);
+    });
+    rest = fix(rest.replace(mergesXml, "\u0002")).replace("\u0002", () =>
+      keptMerges.length ? `<${P}mergeCells count="${keptMerges.length}">${keptMerges.map((t) => setAttr(t, "ref", sh.merge(attr(t, "ref")))).join("")}</${P}mergeCells>` : "");
     // 데이터 첫 줄 안의 병합(예: 한 줄에서 L:M 병합)은 늘어난 줄에도 똑같이
     if (delta) {
       const mergeRe = new RegExp(`<${P}mergeCell\\b[^>]*\\sref="([A-Z]+)${D}:([A-Z]+)${D}"[^>]*\\/>`, "g");
@@ -307,7 +326,11 @@
         rest = rest.replace(`</${P}mergeCells>`, add.join("") + `</${P}mergeCells>`);
       }
     }
-    xml = before + out.join("") + rest;
+    // 함께 쓰는 수식(shared)의 본체가 데이터 줄에 있다가 지워졌으면, 그걸 가리키던 칸은 값만 남긴다
+    let body = out.join("");
+    const masters = new Set([...body.matchAll(new RegExp(`<${P}f\\s[^>]*[^>/]>`, "g"))].map((m) => attr(m[0], "si")).filter((x) => x != null));
+    body = body.replace(new RegExp(`<${P}f\\s[^>]*\\/>`, "g"), (t) => (attr(t, "t") === "shared" && !masters.has(attr(t, "si")) ? "" : t));
+    xml = before + body + rest;
     zip.file(target, xml);
 
     // 5) 통합문서 수준: 인쇄 영역·필터 같은 이름 정의, 표(table)·메모 위치

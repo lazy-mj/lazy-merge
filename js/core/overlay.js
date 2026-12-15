@@ -146,6 +146,12 @@
         const ranked = [...vals.entries()].sort((a, b) => b[1].length - a[1].length);
         let pick = ranked[0];
         const label = (e) => `"${e[0]}" (${e[1].length > 3 ? `${e[1].length}개 파일` : e[1].map((it) => it.row.file).join(", ")})`;
+        // 거의 모든 파일에 있는 값 = 처음 나눠 준 목록에 이미 있던 값
+        const given = list.length >= 4 && ranked[0][1].length >= list.length * 0.75;
+        if (vals.size === 1 && given && blanks) {
+          const wiped = list.filter((it) => !textOf(it.row.cells[c.col])).map((it) => it.row.file);
+          if (wiped.length) issues.push({ level: "info", kind: "changed", msg: `${c.short}: 원래 값 "${ranked[0][0]}"을 지운 파일이 있어요 (${wiped.join(", ")}). 값은 남겨 뒀어요`, file: home.row.file, srcRow: home.row.srcRow, rowIndex, col: c.col });
+        }
         if (vals.size > 1) {
           // 과반이 같은 값이면 그게 처음 나눠 준 값, 한 가지로만 다르게 쓴 파일이 고친 값
           const original = ranked[0][1].length > list.length / 2 ? ranked[0] : null;
@@ -155,13 +161,15 @@
             pick = changed[0];
             issues.push({ level: "info", kind: "changed", msg: `${c.short}: "${original[0]}" → ${label(pick)}`, ...at });
           } else {
-            pick = changed[0];
-            issues.push({ level: "warn", kind: "conflict", msg: `${c.short}에 서로 다른 값이 있어요. ${label(pick)}로 넣었어요. 다른 값: ${changed.slice(1).map(label).join(", ")}`, ...at });
+            // 둘 중 하나가 틀(원본에 가장 가까운 파일)의 값이면 고친 쪽을 넣되, 원본인지 확실하지 않으니 알린다
+            const isBase = (e) => e[1].some((it) => it.fi === baseIndex);
+            pick = changed.length === 2 && isBase(changed[0]) ? changed[1] : changed[0];
+            issues.push({ level: "warn", kind: "conflict", msg: `${c.short}에 서로 다른 값이 있어요. 넣은 값: ${label(pick)}, 다른 값: ${changed.filter((e) => e !== pick).map(label).join(", ")}`, ...at });
           }
         }
         cells[c.col] = pick[1][0].row.cells[c.col];
         // 누가 채웠나: 나머지는 비웠거나 다르게 쓴 칸 (모두 같은 칸은 원래 있던 값)
-        if (!inKey.has(c.col) && pick[1].length < list.length && (blanks || vals.size > 1)) {
+        if (!inKey.has(c.col) && pick[1].length < list.length && !(given && pick === ranked[0])) {
           for (const it of pick[1]) { filled[it.fi]++; from.add(it.row.file); height = Math.max(height, it.row.height || 0); }
         }
       }
