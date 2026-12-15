@@ -103,7 +103,7 @@
         if (sc == null) continue;
         const { out, note } = convertCell(row[sc], tc);
         if (out) { cells[tc.col] = out; filled++; }
-        if (note) res.issues.push({ level: "info", kind: "error-value", file: fileName, srcRow: r + 1, col: tc.col, msg: `${tc.short}: ${note}` });
+        if (note) res.issues.push({ level: "warn", kind: "error-value", file: fileName, srcRow: r + 1, col: tc.col, msg: `${tc.short}: ${note}` });
       }
       if (!filled) { if (row.some((c) => T.cellText(c))) res.skipped.empty++; continue; }
       for (const ex of m.extra) {

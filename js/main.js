@@ -166,6 +166,12 @@
     return `<ul class="iss-list">${items.slice(0, SHOW).map(li).join("")}</ul>` +
       (rest.length ? `<details class="iss-more"><summary>${rest.length}개 더 보기</summary><ul class="iss-list">${rest.slice(0, 500).map(li).join("")}</ul>${rest.length > 500 ? `<p class="iss-desc">… 외 ${rest.length - 500}개</p>` : ""}</details>` : "");
   }
+  // 앞에 숫자만 두면 순서처럼 보여서, 이름 뒤에 단위까지 붙인다: "중복 줄 12줄", "빈 칸 3칸"
+  function countText(k, list) {
+    if (k === "duplicate") return `${list.reduce((n, i) => n + i.items.length, 0)}줄`;
+    const unit = { error: "개", blank: "칸", conflict: "칸", changed: "칸", "error-value": "칸", "no-key": "줄", "new-row": "줄" }[k] || "건";
+    return `${list.length}${unit}`;
+  }
   // 소제목이 있는 것(중복 묶음, 같은 열의 빈 칸)은 소제목 아래에 나열한다
   function issueBody(list) {
     const groups = new Map();
@@ -224,7 +230,7 @@
     const order = ["error", "conflict", "no-key", "new-row", "missing-col", "extra-col", "error-value", "out-of-period", "date-format", "variant", "duplicate", "changed", "same-key", "blank", "renamed-col", "no-rows"];
     const keys = [...groups.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b));
     $("#issueArea").innerHTML = issues.length
-      ? `<div class="check-head"><h3><span class="check-icon" aria-hidden="true">!</span>확인해 보세요 <span class="check-cnt">${issues.length}건</span></h3><p>중복되거나 비어 있는 칸처럼 <b>잘못 적었을 수 있는 항목</b>이에요. 아래를 눌러 맞는지 확인해 주세요. 틀린 곳은 취합본에서 직접 고치거나, 원본을 고쳐 다시 넣으면 돼요.</p></div>` +
+      ? `<div class="card-head check-head"><h2><span class="step-badge"><svg class="icon-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v4"/><path d="M11 15h.01"/></svg></span>확인해 보세요</h2><p class="desc">중복되거나 비어 있는 칸처럼 잘못 적었을 수 있는 항목이에요. 맞는지 확인하고, 틀린 곳은 취합본에서 고치거나 원본을 고쳐 다시 넣어 주세요.</p></div><div class="iss-box">` +
         keys
           .map((k, n) => {
             const list = groups.get(k);
@@ -232,9 +238,9 @@
             // 처음엔 전부 접어 둔다. 대신 첫 항목을 한 줄 미리 보여주고, 맨 위 줄은 "펼쳐 보기"를 살짝 흔들어 눈에 띄게
             const first = list[0];
             const peek = `${first.file ? `${first.file}${first.srcRow ? ` ${first.srcRow}행` : ""} · ` : ""}${first.msg}`;
-            return `<details class="iss iss-${lv}${n === 0 ? " iss-nudge" : ""}"><summary><span class="iss-cnt">${list.length}</span><span class="iss-head"><span class="iss-kind">${esc(KIND_LABEL[k] || (k === "error" ? "제외된 파일" : k))}</span><span class="iss-peek">${esc(peek)}${list.length > 1 ? ` 외 ${list.length - 1}건` : ""}</span></span><span class="iss-open">펼쳐 보기</span></summary><div class="iss-body">${KIND_DESC[k] ? `<p class="iss-desc">${esc(KIND_DESC[k])}</p>` : ""}${issueBody(list)}</div></details>`;
+            return `<details class="iss iss-${lv}${n === 0 ? " iss-nudge" : ""}"><summary><span class="iss-dot" aria-hidden="true"></span><span class="iss-head"><span class="iss-kind">${esc(KIND_LABEL[k] || (k === "error" ? "제외된 파일" : k))} <b class="iss-cnt">${countText(k, list)}</b></span><span class="iss-peek">${esc(peek)}${list.length > 1 ? ` 외 ${list.length - 1}건` : ""}</span></span><span class="iss-open">펼쳐 보기</span></summary><div class="iss-body">${KIND_DESC[k] ? `<p class="iss-desc">${esc(KIND_DESC[k])}</p>` : ""}${issueBody(list)}</div></details>`;
           })
-          .join("")
+          .join("") + `</div>`
       : `<div class="all-good">확인할 것이 없어요.</div>`;
   }
 
