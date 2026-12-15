@@ -270,6 +270,12 @@
     const fillFrom = (row) => { const m = styleOf(row); for (const c in m) if (baseStyle[c] == null) baseStyle[c] = m[c]; };
     fillFrom(dataRow);
     for (let r = D; r <= E; r++) fillFrom(byR.get(r));
+    // 데이터 줄에 칸 자체가 없는 열은 열의 기본 서식(<col style>)을 따른다
+    for (const m of head.matchAll(new RegExp(`<${P}col\\b[^>]*>`, "g"))) {
+      const cs = attr(m[0], "style");
+      if (cs == null) continue;
+      for (let c = Math.max(first, +attr(m[0], "min") - 1); c <= Math.min(last, +attr(m[0], "max") - 1); c++) if (baseStyle[c] == null) baseStyle[c] = cs;
+    }
     // 그래도 없으면 예시 줄 서식을 빌리되, 예시라고 칠해 둔 바탕색은 빼고 쓴다
     if (lastSample) {
       const borrowed = styleOf(lastSample);

@@ -332,6 +332,16 @@ const tplStyle = (r, c) => (r === 1 ? 1 : r === 4 ? 2 : r >= 5 ? 3 : 0);
       ok(rowsOut.length >= 11 && !gray.length && /borderId="1"/.test(xfs[+/\ss="(\d+)"/.exec(rowsOut[5][2])[1]]), `${label}: 응답 줄이 예시 줄 바탕색을 따르지 않고 테두리는 유지 (색 번진 줄 ${gray.length})`);
     }
 
+    {
+      // 데이터 줄에 칸이 없는 열은 예시 줄이 아니라 열 기본 서식을
+      const z = await JSZip.loadAsync(fs3[0].data), p = "xl/worksheets/sheet1.xml";
+      z.file(p, (await z.file(p).async("string")).replace(/<cols>.*<\/cols>/, '<cols><col min="1" max="9" width="10" style="3"/></cols>').replace(/<c r="[F-I]3"[^>]*?(\/>|>.*?<\/c>)/g, ""));
+      const d = await z.generateAsync({ type: "uint8array" });
+      const set = [{ name: "양식.xlsx", data: d, book: MergeGrid.readBook(d) }, ...fs3.slice(1)];
+      const gx = await (await JSZip.loadAsync(await MergeCore.write(d, MergeCore.run(set, 0)))).file(p).async("string");
+      ok(/<c r="I5" s="3"/.test(gx) && /<c r="F3" s="3"/.test(gx), "데이터 줄에 칸이 없는 열은 열 기본 서식을 따름");
+    }
+
     // 이름도 번호도 없는 설문: 여러 사람이 똑같이 답해도 한 사람으로 합치면 안 된다
     const ans = (i) => (i % 3 ? ["가연구소", "책임급", "행정", "사용_안함", "사용 안함", null, "사용_안함", "사용 안함", null] : [`부서${i % 5}`, i % 2 ? "원급" : "책임급", "연구", "알파", "알파 프로", "개인용", "베타", `요금${i % 4}`, "공용"]);
     for (const [label, sizes] of [["작은 파일 여럿", Array.from({ length: 20 }, (_, i) => 1 + (i % 2))], ["큰 파일 하나와 작은 파일들", [25, 2, 2, 2, 3, 3]], ["큰 파일 둘", [20, 20]]]) {
