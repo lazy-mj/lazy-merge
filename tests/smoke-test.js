@@ -237,6 +237,49 @@ const tplStyle = (r, c) => (r === 1 ? 1 : r === 4 ? 2 : r >= 5 ? 3 : 0);
     ok(/ref="A2:A3"/.test(x) && /ref="E2:E3"/.test(x) && !/ref="B4:B\d+"/.test(x) && /<mergeCells count="4">/.test(x), "헤더 세로 병합은 안 늘어나고, 데이터 줄을 묶은 병합은 풀림");
   }
 
+  console.log("드롭다운 설문 양식 (되풀이되는 열 이름, 표시 없는 예시 줄)");
+  {
+    const head = ["소속", "직급", "업무", "도구 1", "요금제", "용도", "도구 2", "요금제", "용도"];
+    const ex = ["가연구소", "원급", "연구", "알파", "알파 프로", "공용", "베타", "베타 프로", "개인용"];
+    const mk = async (k) => {
+      const mine = [`부서${k}`, "책임급", k % 2 ? "연구" : "행정", "알파", "알파 프로", "개인용", ...(k === 5 ? ["사용_안함", "사용 안함", null] : k === 6 ? ["베타", "베타 프로", null] : ["베타", "베타 프로", "개인용"])];
+      const z = await JSZip.loadAsync(await makeXlsx({ rows: [head, ex, mine], styleOf: (r) => (r === 1 ? 2 : r === 2 ? 1 : 3) }));
+      const p = "xl/worksheets/sheet1.xml";
+      let x = await z.file(p).async("string");
+      x = x.replace("<sheetData>", '<sheetViews><sheetView workbookViewId="0"><pane ySplit="2" topLeftCell="A3" state="frozen"/><selection pane="bottomLeft" activeCell="E7" sqref="E7"/></sheetView></sheetViews><sheetData>').replace(/(<dimension[^>]*>)(<cols>.*<\/cols>)(<sheetViews>.*<\/sheetViews>)/, "$1$3$2")
+        .replace("<pageSetup", '<dataValidations count="2"><dataValidation type="list" allowBlank="1" sqref="F2:F1048576 I2:I1048576"><formula1>"공용,개인용"</formula1></dataValidation><dataValidation type="list" sqref="B2:B9"><formula1>"원급,책임급"</formula1></dataValidation></dataValidations><pageSetup');
+      z.file(p, x);
+      const d = await z.generateAsync({ type: "uint8array" });
+      return { name: `응답${k}.xlsx`, data: d, book: MergeGrid.readBook(d) };
+    };
+    const fs3 = [];
+    for (let k = 1; k <= 12; k++) fs3.push(await mk(k));
+    const V = MergeCore.run(fs3, MergeCore.pickBase(fs3));
+    ok(!V.overlay && V.rows.length === 12, `모든 파일에 똑같은 첫 줄은 예시로 빼고 12줄 (${V.rows.length})`);
+    const blanks = V.issues.filter((i) => i.kind === "blank");
+    ok(blanks.length === 1 && /응답6/.test(blanks[0].file) && /도구 2 › 용도/.test(blanks[0].msg), `"사용 안함"에 딸린 빈 칸은 세지 않고, 어느 "용도"인지 알려줌 (${blanks.map((i) => i.msg)})`);
+    const bytes = await MergeWriter.fillTemplate(fs3[V.baseIndex].data, V.sheetName, V.tpl, V.rows);
+    const x = await (await JSZip.loadAsync(bytes)).file("xl/worksheets/sheet1.xml").async("string");
+    ok(/sqref="F2:F1048576 I2:I1048576"/.test(x), "시트 끝까지 잡힌 드롭다운 범위가 한계(1,048,576행)를 넘지 않음");
+    ok(/activeCell="E7" sqref="E7"/.test(x), "커서 위치는 그대로");
+    ok(/<c r="A2" s="1"/.test(x) && /<c r="A3" s="3"/.test(x) && /<c r="A14" s="3"/.test(x), "예시 줄은 그대로 남고, 데이터 줄은 예시 줄 서식을 따르지 않음");
+    if (process.env.DUMP) fs.writeFileSync(path.join(process.env.DUMP, "설문_취합.xlsx"), bytes);
+
+    // 이름도 번호도 없는 설문: 여러 사람이 똑같이 답해도 한 사람으로 합치면 안 된다
+    const ans = (i) => (i % 3 ? ["가연구소", "책임급", "행정", "사용_안함", "사용 안함", null, "사용_안함", "사용 안함", null] : [`부서${i % 5}`, i % 2 ? "원급" : "책임급", "연구", "알파", "알파 프로", "개인용", "베타", `요금${i % 4}`, "공용"]);
+    for (const [label, sizes] of [["작은 파일 여럿", Array.from({ length: 20 }, (_, i) => 1 + (i % 2))], ["큰 파일 하나와 작은 파일들", [25, 2, 2, 2, 3, 3]], ["큰 파일 둘", [20, 20]]]) {
+      let k = 0;
+      const set = [];
+      for (const n of sizes) {
+        const d = await makeXlsx({ rows: [head, ex, ...Array.from({ length: n }, () => ans(k++))], styleOf: () => 3 });
+        set.push({ name: `설문${set.length}.xlsx`, data: d, book: MergeGrid.readBook(d) });
+      }
+      const Q = MergeCore.run(set, MergeCore.pickBase(set));
+      const want = k + (sizes.length < 3 ? sizes.length : 0); // 파일이 2개뿐이면 예시 줄인지 확신할 수 없어 남긴다
+      ok(!Q.overlay && Q.rows.length === want, `${label}: 똑같은 응답도 모두 남김 (${Q.rows.length}/${want})`);
+    }
+  }
+
   console.log(fails ? `\n실패 ${fails}개` : "\n모두 통과");
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

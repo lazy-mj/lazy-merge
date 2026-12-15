@@ -151,6 +151,7 @@
     "new-row": "목록에 없던 줄",
     "no-key": "넣지 못한 줄",
     "same-key": "구분이 안 되는 줄",
+    example: "예시로 본 줄",
   };
 
   function renderResult() {
@@ -178,14 +179,14 @@
       .join("")}</tbody></table>`;
 
     // 확인할 것
-    const issues = R.issues.filter((i) => i.level !== "info" || i.kind === "renamed-col" || ["blank", "changed", "same-key"].includes(i.kind));
+    const issues = R.issues.filter((i) => i.level !== "info" || i.kind === "renamed-col" || ["blank", "changed", "same-key", "example"].includes(i.kind));
     const groups = new Map();
     for (const i of issues) {
       const k = i.kind || i.level;
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(i);
     }
-    const order = ["error", "conflict", "no-key", "new-row", "missing-col", "extra-col", "out-of-period", "date-format", "variant", "duplicate", "changed", "same-key", "blank", "renamed-col", "no-rows"];
+    const order = ["error", "conflict", "no-key", "new-row", "missing-col", "extra-col", "out-of-period", "date-format", "variant", "duplicate", "changed", "same-key", "example", "blank", "renamed-col", "no-rows"];
     const keys = [...groups.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b));
     $("#issueArea").innerHTML = issues.length
       ? `<h3 class="sec-title">확인해 보세요 <span class="cnt">${issues.length}</span></h3><p class="sec-desc">값은 바꾸지 않았어요. 필요하면 원본을 고쳐서 다시 넣거나, 받은 취합본에서 직접 고치세요.</p>` +
@@ -203,37 +204,6 @@
           })
           .join("")
       : `<div class="all-good">확인할 것이 없어요.</div>`;
-
-    // 미리보기 표 (문제 있는 칸 표시). 줄이 많으면 화면이 멈추지 않게 앞부분만 그린다
-    const LIMIT = 300;
-    const shown = R.rows.slice(0, LIMIT);
-    const mark = new Map(); // "rowIndex:col" → 메시지
-    const rowMark = new Map();
-    for (const i of R.issues) {
-      const idx = i.rowIndexes || (i.rowIndex >= 0 ? [i.rowIndex] : []);
-      for (const ri of idx) {
-        if (ri >= LIMIT) continue;
-        if (i.col != null) mark.set(`${ri}:${i.col}`, (mark.get(`${ri}:${i.col}`) ? mark.get(`${ri}:${i.col}`) + "\n" : "") + i.msg);
-        else rowMark.set(ri, (rowMark.get(ri) ? rowMark.get(ri) + "\n" : "") + i.msg);
-      }
-    }
-    const cols = R.tpl.cols;
-    const more = R.rows.length > LIMIT ? `<span class="sec-note">앞 ${LIMIT}줄만 보여요. 취합본에는 ${R.rows.length}줄 모두 들어가요.</span>` : "";
-    $("#previewArea").innerHTML = `<h3 class="sec-title">미리보기 ${more}</h3><div class="pv-wrap"><table class="pv-table"><thead><tr><th class="pv-src">가져온 곳</th>${cols
-      .map((c) => `<th>${esc(c.short)}</th>`)
-      .join("")}</tr></thead><tbody>${shown
-      .map((row, ri) => {
-        const rm = rowMark.get(ri);
-        return `<tr${rm ? ` class="pv-flag" title="${esc(rm)}"` : ""}><td class="pv-src">${esc(row.file)}<small>${row.srcRow}행</small></td>${cols
-          .map((c) => {
-            const cell = row.cells[c.col];
-            const v = c.seq ? (row.shared && row.seq ? row.seq.v : ri + 1) : cell ? (cell.text != null ? cell.text : cell.v) : "";
-            const m = mark.get(`${ri}:${c.col}`);
-            return `<td${m ? ` class="pv-mark" title="${esc(m)}"` : ""}>${esc(v)}</td>`;
-          })
-          .join("")}</tr>`;
-      })
-      .join("")}</tbody></table></div>`;
   }
 
   async function download() {

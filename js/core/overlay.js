@@ -29,12 +29,21 @@
 
   // groups: 파일별 줄 묶음 [[row…], …] → { cols, dup } 또는 null(이어 붙일 파일들)
   function detect(groups, tpl) {
-    const files = groups.filter((rows) => rows.length);
+    // 잘못 포개면 남의 응답을 지우게 되므로(설문처럼 비슷한 답이 많은 양식), 확실할 때만 포갠다
+    // 모든 파일에 똑같이 든 첫 줄(예시)은 "겹치는 줄"로 세지 않는다
+    const allCols = tpl.cols.filter((c) => !c.seq).map((c) => c.col);
+    const full = (row) => allCols.map((c) => textOf(row.cells[c])).join(SEP);
+    const firsts = new Map();
+    for (const rows of groups) if (rows.length) firsts.set(full(rows[0]), (firsts.get(full(rows[0])) || 0) + 1);
+    const files = groups.map((rows) => (rows.length && firsts.get(full(rows[0])) > 1 ? rows.slice(1) : rows)).filter((rows) => rows.length);
     if (files.length < 2) return null;
     const ref = files.reduce((a, b) => (b.length > a.length ? b : a)); // 줄이 가장 많은 파일 = 전체 목록
+    if (ref.length < 8) return null; // 줄이 몇 개 안 되면 우연히 겹친 것과 구별할 수 없다
     const others = files.filter((f) => f !== ref);
     const otherTotal = others.reduce((n, f) => n + f.length, 0);
-    const cols = tpl.cols.filter((c) => !c.seq).map((c) => c.col);
+    const cols = allCols;
+    // 기준 열은 어느 파일에서도 값이 되풀이되지 않아야 한다 (관리번호)
+    const uniqueEverywhere = (c) => files.every((f) => { const ks = f.map((r) => keyOf(r.cells[c])).filter(Boolean); return new Set(ks).size === ks.length; });
 
     // 열마다: 채워진 정도, 서로 다른 값의 수, 다른 파일의 값이 목록에도 있는 비율
     const stat = new Map();
@@ -52,6 +61,7 @@
       const byKey = new Map();
       keysOf(ref, keyCols).forEach((k, i) => k && byKey.set(k, ref[i]));
       const inKey = new Set(keyCols);
+      const hitKeys = new Set();
       let matched = 0, same = 0, both = 0;
       const per = new Map(); // 열 → [둘 다 채운 줄, 그중 같은 줄]
       for (const f of others) {
@@ -59,6 +69,7 @@
           const a = k && byKey.get(k);
           if (!a) return;
           matched++;
+          hitKeys.add(k);
           for (const c of cols) {
             if (inKey.has(c)) continue;
             const x = textOf(a.cells[c]), y = textOf(f[i].cells[c]);
@@ -70,14 +81,15 @@
           }
         });
       }
-      return { matched, share: matched / otherTotal, agree: both ? same / both : 1, split: [...per.values()].some(([n, eq]) => n >= 3 && eq / n < 0.3) };
+      return { hits: hitKeys.size, matched, share: matched / otherTotal, agree: both ? same / both : 1, split: [...per.values()].some(([n, eq]) => n >= 3 && eq / n < 0.3) };
     };
     // split: 파일마다 통째로 다른 열이 있으면(같은 사람들의 1월·2월 실적처럼) 포개면 값을 잃는다 → 이어 붙인다
-    const good = (e) => !e.split && e.matched >= 3 && e.share >= 0.5 && e.agree >= 0.85;
+    // hits: 서로 다른 줄이 3개 이상 겹쳐야 한다 (모든 파일에 똑같이 든 예시 한 줄만으로 같은 목록이라고 보지 않게)
+    const good = (e) => !e.split && e.hits >= 3 && e.share >= 0.5 && e.agree >= 0.85;
 
     // 1) 줄마다 다른 값을 가진 열 하나 (관리번호)
     const singles = cols
-      .filter((c) => { const s = stat.get(c); return s.fill >= 0.95 && s.uniq >= 0.98 && s.overlap >= 0.5; })
+      .filter((c) => { const s = stat.get(c); return s.fill >= 0.95 && s.uniq >= 0.98 && s.overlap >= 0.5 && uniqueEverywhere(c); })
       .sort((a, b) => stat.get(b).overlap - stat.get(a).overlap || a - b);
     for (const c of singles) if (good(evaluate([c]))) return { cols: [c], dup: stat.get(c).uniq < 1 };
 
@@ -99,7 +111,7 @@
       picked.push(best.c); cur = best.n; share = e.share;
       if (cur >= ref.length * 0.999) break;
     }
-    if (!picked.length || cur < ref.length * 0.5) return null; // 줄을 구분하지 못하면 포개지 않는다
+    if (!picked.length || cur < ref.length * 0.5 || cur < 8) return null; // 줄을 구분하지 못하면 포개지 않는다
     return good(evaluate(picked)) ? { cols: picked.sort((a, b) => a - b), dup: cur < ref.length } : null;
   }
 

@@ -49,7 +49,9 @@
   //  - 데이터 영역을 위아래로 덮는 범위(드롭다운 C9:C16, 합계 SUM(B6:B10), 필터)는 끝을 newEnd까지 넓힌다
   //    (한 줄짜리 범위, 예: 줄마다 걸린 병합 L9:M9 는 넓히지 않음)
   function makeShifter(D, E, delta, newEnd) {
-    const row = (r) => (r > E ? r + delta : r);
+    // 시트 끝(1,048,576행)까지 잡힌 드롭다운 범위를 한계 밖으로 밀면 엑셀이 파일을 못 연다
+    const MAX_ROW = 1048576;
+    const row = (r) => (r > E ? Math.min(r + delta, MAX_ROW) : r);
     const parse = (ref) => /^(\$?[A-Z]{1,3}\$?)(\d+)$/.exec(ref);
     const one = (ref) => {
       const m = parse(ref);
@@ -297,7 +299,7 @@
     rest = rest.replace(new RegExp(`<${P}hyperlinks>\\s*<\\/${P}hyperlinks>`), "");
     // 병합·드롭다운·조건부 서식·필터 범위와 그 안의 수식
     const fix = (s) =>
-      s.replace(/(\s(?:ref|sqref)=")([^"]+)(")/g, (m, a, ref, b) => a + sh.range(ref) + b)
+      s.replace(/<(?:\w+:)?selection\b[^>]*>|(\s(?:ref|sqref)=")([^"]+)(")/g, (m, a, ref, b) => (a ? a + sh.range(ref) + b : m)) // 커서 위치(selection)는 그대로
         .replace(/(<(?:\w+:)?sqref>)([^<]+)(<\/(?:\w+:)?sqref>)/g, (m, a, ref, b) => a + sh.range(ref) + b)
         .replace(/(<(?:\w+:)?(?:formula\d?|f)>)([\s\S]*?)(<\/(?:\w+:)?(?:formula\d?|f)>)/g, (m, a, f, b) => a + sh.formulaXml(f) + b);
     // 틀에 걸려 있던 필터 조건은 풀고(필터 단추는 남김) 전체를 보여준다

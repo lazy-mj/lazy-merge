@@ -25,10 +25,9 @@
 /* 결과 */
 .card-head .desc b{color:var(--ink);}
 .sec-title{font-size:15px; font-weight:800; margin:24px 0 6px; display:flex; align-items:center; gap:8px;}
-.sec-note{font-size:12px; font-weight:500; color:var(--ink-soft);}
 .sec-desc{font-size:12.5px; color:var(--ink-soft); margin:0 0 10px;}
 .cnt{display:inline-block; min-width:22px; padding:1px 7px; border-radius:999px; background:#F1F4F8; color:var(--ink-soft); font-size:12px; font-weight:700; text-align:center;}
-.sum-table, .pv-table{width:100%; border-collapse:collapse; font-size:13px;}
+.sum-table{width:100%; border-collapse:collapse; font-size:13px;}
 .sum-table th, .sum-table td{border-bottom:1px solid var(--border); padding:7px 10px; text-align:left;}
 .sum-table th{background:#F7F9FC; font-weight:700; color:var(--ink-soft); font-size:12.5px;}
 .sum-table .num{text-align:right; font-variant-numeric:tabular-nums;}
@@ -65,13 +64,6 @@
 .iss-where{display:inline-block; margin-right:8px; padding:0 6px; border-radius:6px; background:#F1F4F8; color:var(--ink-soft); font-size:12px;}
 .all-good{margin-top:18px; padding:12px 14px; border-radius:10px; background:var(--success-bg); color:var(--success); font-weight:700; font-size:13.5px;}
 
-.pv-wrap{max-height:520px; overflow:auto; border:1px solid var(--border); border-radius:10px;}
-.pv-table th, .pv-table td{border-bottom:1px solid #EEF1F5; border-right:1px solid #EEF1F5; padding:6px 8px; vertical-align:top; white-space:pre-wrap; max-width:260px; min-width:60px;}
-.pv-table thead th{position:sticky; top:0; background:#F7F9FC; font-size:12px; color:var(--ink-soft); z-index:1; text-align:left;}
-.pv-src{font-size:11.5px; color:var(--ink-soft); min-width:120px !important; background:#FAFBFD;}
-.pv-src small{display:block; opacity:.8;}
-.pv-mark{background:#FFF4E0; box-shadow:inset 0 0 0 1.5px #F59E0B; cursor:help;}
-.pv-flag td{background:#FFF9EC;}
 
 @media (max-width:640px){
   .fl-row{grid-template-columns:52px 1fr 28px;}

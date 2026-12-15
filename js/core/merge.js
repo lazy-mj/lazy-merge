@@ -74,6 +74,29 @@
     return best.i;
   }
 
+  // 표시 글자가 없는 예시 줄: 헤더 바로 아래에 모든 파일이 똑같은 내용으로 갖고 있는 줄.
+  // 데이터에서 빼고, 틀에서는 예시 줄로 그대로 남긴다 (서식도 예시 줄이 아니라 실제 데이터 줄을 따르게)
+  function dropExamples(results, baseIndex, tpl) {
+    const cols = tpl.cols.filter((c) => !c.seq);
+    const textOf = (c) => (c ? String(c.text != null ? c.text : c.v).replace(/\s+/g, " ").trim() : "");
+    const sig = (row) => cols.map((c) => textOf(row.cells[c.col])).join("\u0001");
+    const filesWith = results.filter((r) => r.rows.length);
+    for (let n = 0; n < 3; n++) {
+      const count = new Map();
+      for (const r of filesWith) if (r.rows.length && Object.keys(r.rows[0].cells).length >= 3) count.set(sig(r.rows[0]), (count.get(sig(r.rows[0])) || 0) + 1);
+      const top = [...count.entries()].sort((a, b) => b[1] - a[1])[0];
+      // 파일 3개 이상, 그중 80% 이상이 똑같고, 다른 내용도 있는 파일이 있어야 예시로 본다
+      if (!top || top[1] < 3 || top[1] < filesWith.length * 0.8 || !filesWith.some((r) => r.rows.length > 1)) return;
+      results.forEach((r, i) => {
+        if (!r.rows.length || sig(r.rows[0]) !== top[0]) return;
+        const row = r.rows.shift();
+        r.skipped.sample++;
+        if (i === baseIndex && row.srcRow - 1 === tpl.dataStart) { tpl.sampleRows.push(tpl.dataStart); tpl.dataStart++; }
+        if (n === 0 && i === baseIndex) r.issues.push({ level: "info", kind: "example", file: r.fileName, srcRow: row.srcRow, rowIndex: -1, msg: `${top[1]}개 파일의 첫 줄이 똑같아서 예시 줄로 보고 뺐어요. 취합본에는 예시로 한 번만 남아요` });
+      });
+    }
+  }
+
   // files: [{ name, book }], baseIndex → { base, tpl, period, results, rows, issues }
   // opts.mode: "auto"(같은 목록이면 포개기) | "append"(무조건 이어 붙이기)
   // opts.checks === false 면 확인 검사는 건너뛴다 (파일 목록의 줄 수 미리보기용)
@@ -84,7 +107,8 @@
     const tpl = base.tpl;
     const period = C.findPeriod(base.sheet.grid, tpl.headerRow);
     const results = files.map((f) => X.extractFile(f.name, f === baseFile ? { sheets: [base.sheet] } : f.book, tpl));
-    const key = O.detect(results.map((r) => r.rows), tpl);
+    let key = O.detect(results.map((r) => r.rows), tpl);
+    if (!key) dropExamples(results, baseIndex, tpl);
     const ov = key && !(opts && opts.mode === "append") ? O.merge(results, baseIndex, tpl, key) : null;
     const rows = ov ? ov.rows : [].concat(...results.map((r) => r.rows));
     // 포갠 목록은 원래 있던 빈 칸·비슷한 줄이 많아 "빈 칸"·"중복 줄" 검사는 뺀다

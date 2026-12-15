@@ -101,6 +101,18 @@
     return !!first && (FOOTER_MARK.test(first.replace(/\s/g, "")) || /^※/.test(first));
   }
 
+  // "활용 AI 1 | 요금제 | 용도 | 활용 AI 2 | 요금제 | 용도"처럼 되풀이되는 열 이름에 앞쪽 묶음 이름을 붙인다
+  // (안내 문구에서 어느 "용도"인지 알 수 있게). c.lead = 묶음의 첫 열
+  function nameRepeats(cols) {
+    const count = new Map();
+    for (const c of cols) count.set(c.short, (count.get(c.short) || 0) + 1);
+    let lead = null;
+    for (const c of cols) {
+      if (count.get(c.short) === 1) { lead = c; continue; }
+      if (lead && !c.short.includes("›")) { c.lead = lead.col; c.short = `${lead.short} › ${c.short}`; }
+    }
+  }
+
   function analyzeTemplate(sheet) {
     const grid = sheet.grid;
     const found = findTemplateHeader(sheet);
@@ -110,6 +122,7 @@
       col: l.col, label: l.label, short: T.shortLabel(l.sub ? l.label : l.label),
       seq: !l.parent && T.isSeqHeader(l.label), date: T.isDateHeader(l.sub || l.label),
     }));
+    nameRepeats(cols);
     const firstCol = cols[0].col, lastCol = cols[cols.length - 1].col;
     const seqCol = (cols.find((x) => x.seq) || { col: -1 }).col;
 

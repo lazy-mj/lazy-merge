@@ -109,7 +109,7 @@
       for (const ex of m.extra) {
         if (T.cellText(row[ex.col])) extraFilled.set(ex.label, (extraFilled.get(ex.label) || 0) + 1);
       }
-      res.rows.push({ file: fileName, srcRow: r + 1, cells, seq: seqAt >= 0 ? convertCell(row[seqAt]).out : null, height: (sh.heights && sh.heights[r]) || null });
+      res.rows.push({ file: fileName, srcRow: r + 1, cells, map: m.map, seq: seqAt >= 0 ? convertCell(row[seqAt]).out : null, height: (sh.heights && sh.heights[r]) || null });
     }
 
     for (const [label, n] of extraFilled) {

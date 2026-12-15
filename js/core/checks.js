@@ -116,12 +116,29 @@
       issues.push({ level: "warn", kind: "duplicate", msg: `완전히 같은 줄이 ${list.length}개 있어요: ${where}`, rowIndexes: list.map((r) => idx.get(r)) });
     }
 
-    // 4) 빈 칸 (다른 줄은 80% 이상 채운 열인데 비어 있음)
+    // "사용 안함"·"없음"을 골랐거나 묶음의 첫 칸부터 비었으면, 거기 딸린 칸은 비어 있는 게 맞다
+    const NONE = /(사용|이용|활용|해당)[\s_]*(안\s*함|없음|무)|^(없음|미사용|해당\s*없음|안\s*함|무|n\/?a|x|-)$/i;
+    const notNeeded = (row, dc) => {
+      const i = dataCols.indexOf(dc);
+      if (i > 0 && NONE.test(val(row, dataCols[i - 1].col).trim())) return true;
+      if (dc.lead == null) return false;
+      const lead = val(row, dc.lead).trim();
+      return !lead || NONE.test(lead);
+    };
+
+    // "활용 AI 2", "분야 3"처럼 번호가 2 이상인 열은 있으면 쓰는 칸이라 비어 있어도 된다
+    const optional = (dc) => dc.lead == null && /(^|[^\d.])([2-9]|1\d)$/.test(dc.short.trim()) && dataCols.some((c) => c !== dc && c.short.trim() === dc.short.trim().replace(/\d+$/, "1"));
+    // 원본 파일에서의 열 글자 (같은 이름의 열이 여럿일 때 찾기 쉽게)
+    const where = (row, dc) => (row.map && row.map[dc.col] != null ? ` (${g.MergeWriter.idxToCol(row.map[dc.col])}열)` : "");
+
+    // 4) 빈 칸 (채워야 하는 줄의 80% 이상이 채운 열인데 비어 있음)
     if (rows.length >= 3) {
       for (const dc of dataCols) {
-        const filled = rows.filter((r) => val(r, dc.col)).length;
-        if (filled === rows.length || filled / rows.length < 0.8) continue;
-        for (const row of rows) if (!val(row, dc.col)) add("info", "blank", `"${dc.short}" 칸이 비어 있어요`, row, dc.col);
+        if (optional(dc)) continue;
+        const need = rows.filter((r) => val(r, dc.col) || !notNeeded(r, dc));
+        const empty = need.filter((r) => !val(r, dc.col));
+        if (need.length < 3 || !empty.length || empty.length / need.length > 0.2) continue;
+        for (const row of empty) add("info", "blank", `"${dc.short}" 칸이 비어 있어요${where(row, dc)}`, row, dc.col);
       }
     }
     return issues;
