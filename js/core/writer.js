@@ -196,7 +196,7 @@
     const D = layout.dataStart + 1; // 데이터 첫 줄 (1부터)
     const footer = layout.footerRow >= 0 ? layout.footerRow + 1 : Infinity;
     const stylesFile = zip.file("xl/styles.xml");
-    const stylesXml = stylesFile ? await stylesFile.async("string") : "";
+    let stylesXml = stylesFile ? await stylesFile.async("string") : "";
     const isDateStyle = dateStyles(stylesXml);
 
     const tableCells = (row) => splitCells(row.xml, P).filter((c) => c.c >= first && c.c <= last);
@@ -228,7 +228,14 @@
     // 서식 본보기 줄: 데이터 첫 줄 → 없으면 마지막 샘플 줄. 모든 데이터 줄을 이 서식으로 맞춘다
     // (부서마다 복사해 붙인 서식이 섞이지 않게)
     const lastSample = layout.sampleRows.length ? byR.get(layout.sampleRows[layout.sampleRows.length - 1] + 1) : null;
-    const baseRow = byR.get(D) && tableCells(byR.get(D)).length ? byR.get(D) : lastSample;
+    // 데이터 첫 줄 자리가 비었으면(제출자가 한 줄 띄우고 씀) 그 아래 값이 있는 줄을 본보기로
+    const okRow = (row) => row && tableCells(row).length;
+    let dataRow = okRow(byR.get(D)) ? byR.get(D) : null;
+    for (let r = D; r <= E && !(dataRow && tableCells(dataRow).some((c) => c.hasValue)); r++) {
+      const row = byR.get(r);
+      if (okRow(row) && tableCells(row).some((c) => c.hasValue)) dataRow = row;
+    }
+    const baseRow = dataRow || lastSample;
     const styleOf = (row) => {
       const m = {};
       if (row) for (const c of splitCells(row.xml, P)) if (c.s != null) m[c.c] = c.s;
@@ -236,11 +243,39 @@
     };
     // 열마다: 데이터 첫 줄 → 데이터 영역의 다른 줄 → 샘플 줄 순으로 서식이 있는 것을 쓴다
     // (빈 칸 줄에 순번 칸만 있고 나머지 칸이 비어 있는 양식 대비)
+    // 서식 번호 → 바탕색만 뺀 같은 서식 번호 (styles.xml에 새로 추가)
+    let stylesChanged = false;
+    const plainMemo = new Map();
+    const plain = (s) => {
+      if (plainMemo.has(s)) return plainMemo.get(s);
+      let out = s;
+      const block = /<((?:\w+:)?)cellXfs\b[^>]*>([\s\S]*?)<\/(?:\w+:)?cellXfs>/.exec(stylesXml);
+      if (block && !/AlternateContent/.test(block[2])) { // 한컴식 두 벌 서식은 번호가 어긋날 수 있어 건드리지 않는다
+        const xfs = block[2].match(new RegExp(`<${block[1]}xf\\b[^>]*?(?:\\/>|>[\\s\\S]*?<\\/${block[1]}xf>)`, "g")) || [];
+        const xf = xfs[+s];
+        if (xf && +(attr(/^<[^>]*>/.exec(xf)[0], "fillId") || 0) > 1) {
+          const made = xf.replace(/^<[^>]*>/, (t) => setAttr(setAttr(t, "fillId", 0), "applyFill", 0));
+          const at = block.index + block[0].lastIndexOf("</");
+          stylesXml = stylesXml.slice(0, at) + made + stylesXml.slice(at);
+          stylesXml = stylesXml.replace(/(<(?:\w+:)?cellXfs\b[^>]*?\scount=")\d+(")/, `$1${xfs.length + 1}$2`);
+          out = String(xfs.length);
+          isDateStyle.push(isDateStyle[+s]);
+          stylesChanged = true;
+        }
+      }
+      plainMemo.set(s, out);
+      return out;
+    };
     const baseStyle = {};
     const fillFrom = (row) => { const m = styleOf(row); for (const c in m) if (baseStyle[c] == null) baseStyle[c] = m[c]; };
-    fillFrom(baseRow);
+    fillFrom(dataRow);
     for (let r = D; r <= E; r++) fillFrom(byR.get(r));
-    fillFrom(lastSample);
+    // 그래도 없으면 예시 줄 서식을 빌리되, 예시라고 칠해 둔 바탕색은 빼고 쓴다
+    if (lastSample) {
+      const borrowed = styleOf(lastSample);
+      for (const c in borrowed) if (baseStyle[c] == null) baseStyle[c] = plain(borrowed[c]);
+      if (stylesChanged) zip.file("xl/styles.xml", stylesXml);
+    }
 
     const out = [];
     // 1) 데이터 위쪽 줄: 수식만 밀기
@@ -276,6 +311,7 @@
       let open = model ? model.open.replace(/\/>$/, ">") : `<${P}row>`;
       // 틀을 필터 걸린 채 저장했으면 숨은 줄이 있다. 취합본은 모든 줄을 보이게
       open = dropAttr(dropAttr(setAttr(open, "r", rn), "spans"), "hidden");
+      if (model === lastSample) open = dropAttr(dropAttr(open, "s"), "customFormat"); // 줄 전체에 칠한 예시 바탕색
       if (i < N) {
         // 줄 높이: 제출 파일에서 그 줄에 정해 둔 높이를 그대로. 없으면 고정하지 않아 엑셀이 내용에 맞춘다
         // (틀 첫 줄 높이 하나로 모든 줄을 고정하면 긴 내용은 잘리고 짧은 줄은 휑해진다)

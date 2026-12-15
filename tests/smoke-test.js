@@ -313,6 +313,25 @@ const tplStyle = (r, c) => (r === 1 ? 1 : r === 4 ? 2 : r >= 5 ? 3 : 0);
     ok(/<c r="A2" s="1"/.test(x) && /<c r="A3" s="3"/.test(x) && /<c r="A14" s="3"/.test(x), "예시 줄은 그대로 남고, 데이터 줄은 예시 줄 서식을 따르지 않음");
     if (process.env.DUMP) fs.writeFileSync(path.join(process.env.DUMP, "설문_취합.xlsx"), bytes);
 
+    // 양식으로 뽑힌 파일의 첫 응답 자리가 비었거나(3행 없음), 예시 줄만 있는 빈 양식이어도 예시 줄의 바탕색·글꼴이 번지지 않게
+    for (const [label, change] of [
+      ["첫 응답 줄이 빈 파일", (x) => x.replace(/<row r="3">[\s\S]*?<\/row>/, (m) => m.replace(/r="([A-Z]*)3"/g, 'r="$14"'))],
+      ["예시 줄만 있는 빈 양식", (x) => x.replace(/<row r="3">[\s\S]*?<\/row>/, "")],
+    ]) {
+      const z = await JSZip.loadAsync(fs3[0].data);
+      const p = "xl/worksheets/sheet1.xml";
+      z.file(p, change((await z.file(p).async("string")).replace(/<row r="2">[\s\S]*?<\/row>/, (m) => m.replace('<row r="2"', '<row r="2" s="2" customFormat="1"').replace(/ s="1"/g, ' s="2"'))));
+      const d = await z.generateAsync({ type: "uint8array" });
+      const set = [{ name: "양식.xlsx", data: d, book: MergeGrid.readBook(d) }, ...fs3.slice(1)];
+      const G = MergeCore.run(set, 0);
+      const gz = await JSZip.loadAsync(await MergeCore.write(d, G));
+      const gx = await gz.file(p).async("string"), gs = await gz.file("xl/styles.xml").async("string");
+      const xfs = /<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/.exec(gs)[1].match(/<xf\b[^>]*>/g);
+      const rowsOut = [...gx.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)].filter((m) => +/\br="(\d+)"/.exec(m[1])[1] >= 3);
+      const gray = rowsOut.filter((m) => [m[1], ...(m[2].match(/<c\b[^>]*>/g) || [])].some((t) => { const s = /\ss="(\d+)"/.exec(t); return s && /fillId="2"/.test(xfs[+s[1]]); }));
+      ok(rowsOut.length >= 11 && !gray.length && /borderId="1"/.test(xfs[+/\ss="(\d+)"/.exec(rowsOut[5][2])[1]]), `${label}: 응답 줄이 예시 줄 바탕색을 따르지 않고 테두리는 유지 (색 번진 줄 ${gray.length})`);
+    }
+
     // 이름도 번호도 없는 설문: 여러 사람이 똑같이 답해도 한 사람으로 합치면 안 된다
     const ans = (i) => (i % 3 ? ["가연구소", "책임급", "행정", "사용_안함", "사용 안함", null, "사용_안함", "사용 안함", null] : [`부서${i % 5}`, i % 2 ? "원급" : "책임급", "연구", "알파", "알파 프로", "개인용", "베타", `요금${i % 4}`, "공용"]);
     for (const [label, sizes] of [["작은 파일 여럿", Array.from({ length: 20 }, (_, i) => 1 + (i % 2))], ["큰 파일 하나와 작은 파일들", [25, 2, 2, 2, 3, 3]], ["큰 파일 둘", [20, 20]]]) {
