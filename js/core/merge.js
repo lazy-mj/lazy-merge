@@ -51,11 +51,18 @@
     const pool = cands.filter((c) => c.cover === most);
 
     let best = null;
+    const all = [];
+    const keyOf = (c, score) => {
+      const own = X.extractFile(files[c.i].name, { sheets: [c.base.sheet] }, c.base.tpl);
+      const top = own.rows[0] && Object.keys(own.rows[0].cells).length >= 3 ? JSON.stringify(Object.values(own.rows[0].cells).map((x) => x.v)) : "";
+      const key = { score, rows: own.rows.length, i: c.i, ex: c.base.tpl.exampleRows.length > 0, top };
+      all.push(key);
+      return key;
+    };
     for (const c of pool) {
       const sig = sigOf(c);
       if (groupScore.has(sig)) {
-        const own = X.extractFile(files[c.i].name, { sheets: [c.base.sheet] }, c.base.tpl);
-        const key = { score: groupScore.get(sig), rows: own.rows.length, i: c.i };
+        const key = keyOf(c, groupScore.get(sig));
         if (Math.abs(key.score - best.score) < 1e-9 && key.rows < best.rows) best = key;
         continue;
       }
@@ -73,10 +80,15 @@
       }
       groupScore.set(sig, score);
       // 데이터가 적을수록(빈 양식) 조금 우선
-      const own = X.extractFile(files[c.i].name, { sheets: [c.base.sheet] }, c.base.tpl);
-      const key = { score, rows: own.rows.length, i: c.i };
+      const key = keyOf(c, score);
       if (!best || key.score > best.score + 1e-9 || (Math.abs(key.score - best.score) < 1e-9 && key.rows < best.rows)) best = key;
     }
+    // 점수가 같으면 예시 줄이 남아 있는 파일을 먼저 (예시를 지우고 낸 파일을 고르면 취합본에도 예시가 없다)
+    // 표시 없는 예시는 "파일 3개 이상의 첫 줄이 똑같다"로 알아본다
+    const tops = new Map();
+    for (const k of all) if (k.top) tops.set(k.top, (tops.get(k.top) || 0) + 1);
+    const withEx = all.filter((k) => Math.abs(k.score - best.score) < 1e-9 && (k.ex || tops.get(k.top) >= Math.max(3, all.length / 2)));
+    if (withEx.length && !withEx.includes(best)) best = withEx.reduce((a, b) => (b.rows < a.rows ? b : a));
     return best.rows ? fullListBase(files, pool, best.i, sigOf) : best.i;
   }
 
@@ -213,10 +225,7 @@
   async function write(data, R) {
     let out = data;
     const steps = [...R.parts, ...R.folded.map((f) => ({ ...f, rows: [] }))];
-    // 취합본에는 응답만: 양식에 있던 예시 줄은 마지막에 지운다
-    const drops = steps.filter((p) => p.tpl.exampleRows.length).map((p) => ({ sheetName: p.sheetName, rows: p.tpl.exampleRows.map((r) => r + 1) }));
-    for (let i = 0; i < steps.length; i++) out = await g.MergeWriter.fillTemplate(out, steps[i].sheetName, steps[i].tpl, steps[i].rows, drops.length > 0 || i < steps.length - 1);
-    if (drops.length) out = await g.MergeWriter.removeRows(out, drops);
+    for (let i = 0; i < steps.length; i++) out = await g.MergeWriter.fillTemplate(out, steps[i].sheetName, steps[i].tpl, steps[i].rows, i < steps.length - 1);
     return out;
   }
 

@@ -194,8 +194,6 @@ const tplStyle = (r, c) => (r === 1 ? 1 : r === 4 ? 2 : r >= 5 ? 3 : 0);
     ok(!/hidden="1"/.test(ox) && !/filterColumn/.test(ox) && /<autoFilter ref="A5:J45"\/>/.test(ox), "필터로 숨은 줄을 다시 보이게, 필터 단추는 유지");
     ok(/<c r="E6" s="3"/.test(ox) && /<c r="E4" s="1"/.test(ox), "데이터 줄에 안내 줄 서식이 묻지 않음");
     const os = XLSX.read(outO, { type: "array" }).Sheets.Sheet1;
-    const ws5 = XLSX.read(await MergeCore.write(fs4[bi].data, O), { type: "array" }).Sheets.Sheet1;
-    ok(ws5.E4.v === "작성 방법 안내 ▶" && ws5.A5.v === "P-1000" && ws5.A44.v === "P-1039" && !ws5.A45, "작성 방법 안내 줄은 남기고 예시 줄만 뺌");
     ok(os.E4.v === "작성 방법 안내 ▶" && os.A6.v === "P-1000" && os.A45.v === "P-1039" && !os.A46, "안내 줄 그대로, 목록 40줄");
 
     // 관리번호 열이 없으면 여러 열의 조합으로
@@ -267,7 +265,7 @@ const tplStyle = (r, c) => (r === 1 ? 1 : r === 4 ? 2 : r >= 5 ? 3 : 0);
       ok(fsF[fb].name === "나.xlsx" && Q.parts.map((p) => p.sheetName + p.rows.length).join() === "계약직 신청서2,정규직 신청서2,인턴 신청서0", `제목만 다른 신청서 시트는 섞지 않고 따로 (${fsF[fb].name}: ${Q.parts.map((p) => p.sheetName + p.rows.length)})`);
       ok(Q.issues.map((i) => i.kind).join() === "leftover" && Q.issues[0].srcRow === 5, `"예)"가 남은 칸만 알리고 없는 시트·빈 파일 알림은 없음 (${Q.issues.map((i) => i.kind)})`);
       const q = XLSX.read(await MergeCore.write(fsF[fb].data, Q), { type: "array" }).Sheets;
-      ok(q["정규직 신청서"].C5.v === "가" && q["정규직 신청서"].C6.v === "라" && !q["정규직 신청서"].C7 && !q["인턴 신청서"].C5 && q["(참고)코드"].C3.v === "2-1-1", "취합본에 예시 줄이 남지 않고 시트마다 제자리에");
+      ok(/예\)/.test(q["정규직 신청서"].C7.v) && q["정규직 신청서"].C8.v === "가" && q["정규직 신청서"].C9.v === "라" && !q["정규직 신청서"].C10 && q["(참고)코드"].C3.v === "2-1-1", "시트마다 양식의 예시 줄 아래에 응답");
       const alone = MergeCore.run(fsF, 0);
       ok(alone.total === 2 && alone.issues.some((i) => i.kind === "other-sheet" && /계약직 신청서/.test(i.msg)), "정규직만 있는 파일을 양식으로 골라도 계약직을 섞지 않고 알려줌");
       const sh = MergeWriter.makeShifter(5, 6, 3, 10);
@@ -337,20 +335,13 @@ const tplStyle = (r, c) => (r === 1 ? 1 : r === 4 ? 2 : r >= 5 ? 3 : 0);
     ok(/<c r="A2" s="1"/.test(x) && /<c r="A3" s="3"/.test(x) && /<c r="A14" s="3"/.test(x), "예시 줄은 그대로 남고, 데이터 줄은 예시 줄 서식을 따르지 않음");
     if (process.env.DUMP) fs.writeFileSync(path.join(process.env.DUMP, "설문_취합.xlsx"), bytes);
 
-    // 취합본에서는 예시 줄을 지운다: 아래 줄·드롭다운·틀 고정·링크·이름 정의가 같이 올라와야 한다
     {
-      const z0 = await JSZip.loadAsync(fs3[V.baseIndex].data), p = "xl/worksheets/sheet1.xml";
-      let y = await z0.file(p).async("string");
-      y = y.replace(/<dataValidations[\s\S]*?<\/dataValidations>/, '<mergeCells count="1"><mergeCell ref="A2:A3"/></mergeCells><conditionalFormatting sqref="D2:D9"><cfRule type="expression" priority="1"><formula>AND($D2="알파",$A$1&lt;&gt;"")</formula></cfRule></conditionalFormatting><dataValidations count="3"><dataValidation type="list" sqref="F2:F1048576"><formula1>"공용,개인용"</formula1></dataValidation><dataValidation type="list" sqref="C2"><formula1>"연구"</formula1></dataValidation><dataValidation type="list" sqref="B3"><formula1>"원급,책임급"</formula1></dataValidation></dataValidations><hyperlinks><hyperlink ref="A2" location="x"/></hyperlinks>');
-      z0.file(p, y);
-      const gone = await MergeCore.write(await z0.generateAsync({ type: "uint8array" }), V);
-      const w = await (await JSZip.loadAsync(gone)).file(p).async("string");
-      const sh = XLSX.read(gone, { type: "array" }).Sheets.Sheet1;
-      ok(sh.A1.v === "소속" && V.rows.every((r, i) => sh["A" + (i + 2)].v === r.cells[0].v) && !sh.A14, "취합본에는 예시 줄 없이 응답 12줄만");
-      ok(/ySplit="1" topLeftCell="A2"/.test(w), "틀 고정 줄도 예시 줄만큼 줄어듦");
-      ok(/sqref="F2:F1048576"/.test(w) && !/sqref="C2"/.test(w) && /sqref="B2"/.test(w) && /<dataValidations count="2"/.test(w), "드롭다운은 응답 줄을 따라가고, 예시 줄에만 있던 것은 지움");
-      ok(/\$D2="알파",\$A\$1/.test(w) && /conditionalFormatting sqref="D2:D/.test(w), "조건부 서식 수식이 깨지지 않음");
-      ok(!/hyperlink|mergeCell|#REF/.test(w), "예시 줄의 링크·병합을 지우고 빈 묶음도 남기지 않음");
+      // 예시를 지우고 낸 파일이 줄은 더 적어도, 예시가 남은 파일을 양식으로 고른다
+      const d = await makeXlsx({ rows: [head, ["부서99", "책임급", "연구", "알파", "알파 프로", "공용", "베타", "베타 프로", "공용"]], styleOf: () => 3 });
+      const set = [{ name: "예시지움.xlsx", data: d, book: MergeGrid.readBook(d) }, ...fs3];
+      const b = MergeCore.pickBase(set), E = MergeCore.run(set, b);
+      const w = XLSX.read(await MergeCore.write(set[b].data, E), { type: "array" }).Sheets.Sheet1;
+      ok(set[b].name !== "예시지움.xlsx" && E.total === 13 && w.A2.v === "가연구소" && w.A3.v === "부서99" && w.A15 && !w.A16, `취합본에 예시 줄 하나와 응답 13줄 (양식 ${set[b].name}, ${E.total}줄)`);
     }
 
     // 양식으로 뽑힌 파일의 첫 응답 자리가 비었거나(3행 없음), 예시 줄만 있는 빈 양식이어도 예시 줄의 바탕색·글꼴이 번지지 않게
@@ -367,7 +358,7 @@ const tplStyle = (r, c) => (r === 1 ? 1 : r === 4 ? 2 : r >= 5 ? 3 : 0);
       const gz = await JSZip.loadAsync(await MergeCore.write(d, G));
       const gx = await gz.file(p).async("string"), gs = await gz.file("xl/styles.xml").async("string");
       const xfs = /<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/.exec(gs)[1].match(/<xf\b[^>]*>/g);
-      const rowsOut = [...gx.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)].filter((m) => +/\br="(\d+)"/.exec(m[1])[1] >= 2);
+      const rowsOut = [...gx.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)].filter((m) => +/\br="(\d+)"/.exec(m[1])[1] >= 3);
       const gray = rowsOut.filter((m) => [m[1], ...(m[2].match(/<c\b[^>]*>/g) || [])].some((t) => { const s = /\ss="(\d+)"/.exec(t); return s && /fillId="2"/.test(xfs[+s[1]]); }));
       ok(rowsOut.length >= 10 && !gray.length && /borderId="1"/.test(xfs[+/\ss="(\d+)"/.exec(rowsOut[5][2])[1]]), `${label}: 응답 줄이 예시 줄 바탕색을 따르지 않고 테두리는 유지 (색 번진 줄 ${gray.length})`);
     }
@@ -383,7 +374,7 @@ const tplStyle = (r, c) => (r === 1 ? 1 : r === 4 ? 2 : r >= 5 ? 3 : 0);
     }
 
     {
-      // 예시 줄만 있는 양식: 예시 줄에만 걸린 드롭다운이 응답 줄로 이어지고, 응답이 없어도 빈 줄 하나와 함께 남는다
+      // 예시 줄만 있는 양식: 예시 줄에만 걸린 드롭다운이 응답 줄로 이어진다
       const d = await makeXlsx({ rows: [["구분", "부서", "성명", "인원"], ["신청", "예) 가부", "예) 홍길동", "예) 1"], ["신청", "예) 가부", "예) 홍길동", "예) 1"]], styleOf: (r) => (r === 1 ? 2 : 1) });
       const z = await JSZip.loadAsync(d), p = "xl/worksheets/sheet1.xml";
       z.file(p, (await z.file(p).async("string")).replace("<pageSetup", '<dataValidations count="1"><dataValidation type="list" sqref="B2:B3"><formula1>"가부,나부"</formula1></dataValidation></dataValidations><pageSetup'));
@@ -393,7 +384,7 @@ const tplStyle = (r, c) => (r === 1 ? 1 : r === 4 ? 2 : r >= 5 ? 3 : 0);
       for (const n of [0, 4]) {
         const rows = Array.from({ length: n }, (_, i) => ({ cells: { 0: { v: "신청", t: "s" }, 2: { v: "이름" + i, t: "s" } } }));
         const x = await (await JSZip.loadAsync(await MergeCore.write(form, { parts: [{ sheetName: "Sheet1", tpl, rows }], folded: [] }))).file(p).async("string");
-        ok(x.includes(n ? 'sqref="B2:B5"' : 'sqref="B2:B2"') && !/예\)/.test(x), `예시 줄만 있는 양식에 ${n}줄: 드롭다운 유지`);
+        ok(x.includes(n ? 'sqref="B2:B7"' : 'sqref="B2:B3"') && (x.match(/<row /g) || []).length === 3 + n, `예시 줄만 있는 양식에 ${n}줄: 드롭다운 유지`);
       }
     }
 

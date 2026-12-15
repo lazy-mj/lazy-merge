@@ -153,7 +153,7 @@
 
     let footerRow = -1;
     for (let rr = dataStart; rr < grid.length; rr++) if (isFooterRow(grid[rr])) { footerRow = rr; break; }
-    // 취합본에서 뺄 줄: 예시 줄만. "작성 방법 안내" 줄은 양식의 설명이라 남긴다
+    // 그중 예시 줄만 ("작성 방법 안내" 줄은 빼고). 예시가 남아 있는 파일을 양식으로 먼저 고를 때 쓴다
     const exampleRows = sampleRows.filter((i) => isSampleRow(grid[i], seqCol) || grid[i].some((c) => isText(c) && GUIDE_MARK.test(T.cellText(c)) && SAMPLE_MARK.test(T.cellText(c).slice(0, 20)) && !/안내/.test(T.cellText(c).slice(0, 20))));
     return { headerRow, headerRows, cols, firstCol, lastCol, seqCol, sampleRows, exampleRows, dataStart, footerRow };
   }
